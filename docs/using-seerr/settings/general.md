@@ -84,3 +84,28 @@ This setting is **disabled** by default.
 When enabled, users will be able to submit requests for specific seasons of TV series. If disabled, users will only be able to submit requests for all unavailable seasons.
 
 This setting is **enabled** by default.
+
+## Ignored Path Patterns
+
+:::warning
+**This is an advanced setting.** An incorrect pattern could cause wanted media to be excluded from scans.
+:::
+
+Media whose file paths match any of the configured patterns will be skipped during library scans and availability checks, for both Plex and Jellyfin.
+
+If an item has multiple files or versions, only the matching ones are excluded. The item is only skipped entirely when every one of its files matches a pattern.
+
+Patterns are case-insensitive regular expressions. A pattern matches if it is found anywhere in the file path; use `^` to match from the start. Path separators are normalized to forward slashes, so write patterns with `/`, even on Windows. To add a pattern, type it into the input field and press **Enter**. Invalid patterns, and patterns that could make scans very slow, are rejected with a warning and will not be saved.
+
+**Examples:**
+
+| Pattern                | Effect                                                |
+| ---------------------- | ----------------------------------------------------- |
+| `placeholders/`        | Ignores all files inside any `placeholders` directory |
+| `^/data/placeholders/` | Ignores only files under `/data/placeholders`         |
+| `\.strm$`              | Ignores files with the `.strm` extension              |
+| `\{edition-Trailer\}`  | Ignores files tagged with a Trailer edition           |
+
+After changing patterns, run a full library scan so availability reflects them.
+
+This setting is empty by default (no paths are ignored).
