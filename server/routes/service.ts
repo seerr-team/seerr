@@ -5,6 +5,10 @@ import type {
   ServiceCommonServer,
   ServiceCommonServerWithDetails,
 } from '@server/interfaces/api/serviceInterfaces';
+import {
+  CONTENT_RESTRICTED_MESSAGE,
+  isTvRestricted,
+} from '@server/lib/contentRating';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { Router } from 'express';
@@ -195,6 +199,10 @@ serviceRoutes.get<{ tmdbId: string }>(
         tvId: Number(req.params.tmdbId),
         language: 'en',
       });
+
+      if (isTvRestricted(req.user, tv)) {
+        return next({ status: 403, message: CONTENT_RESTRICTED_MESSAGE });
+      }
 
       const response = await sonarr.getSeriesByTitle(tv.name);
 
