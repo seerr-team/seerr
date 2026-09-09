@@ -109,7 +109,7 @@ function stubProviders({
   sonarrSeries = null,
 }: {
   resolveTvdbId?: number | null | (() => Promise<number | null>);
-  officialSeasons?: TvdbOfficialSeason[];
+  officialSeasons?: TvdbOfficialSeason[] | null | Error;
   sonarrSeries?: Partial<SonarrSeries> | null;
 }) {
   mock.method(
@@ -119,7 +119,13 @@ function stubProviders({
       ({
         resolveTvdbId: async () =>
           typeof resolveTvdbId === 'function' ? resolveTvdbId() : resolveTvdbId,
-        getOfficialSeasons: async () => officialSeasons,
+        getOfficialSeasons: async () => {
+          if (officialSeasons instanceof Error) {
+            throw officialSeasons;
+          }
+
+          return officialSeasons;
+        },
       }) as unknown as Tvdb
   );
 
@@ -474,11 +480,64 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.deepStrictEqual(options.seasons.sort(), [0, 1]);
   });
 
-  it('dispatches a specials-only request', async () => {
+  it('fails the request when the TVDB season lookup throws', async () => {
+    tvShow = fakeShow(90016, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: new Error('connect ECONNREFUSED'),
+    });
+
+    const { entity } = await seedApprovedRequest(90016, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(
+      sendNotification.calls[0].arguments[2],
+      Notification.MEDIA_FAILED
+    );
+  });
+
+  it('fails the request when TheTVDB returns an incomplete record', async () => {
+    tvShow = fakeShow(90017, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: null,
+    });
+
+    const { entity } = await seedApprovedRequest(90017, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(sendNotification.callCount(), 1);
+  });
+
+  it('dispatches when TheTVDB confirms the show has no official seasons', async () => {
+    tvShow = fakeShow(90018, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [],
+    });
+
+    const { entity } = await seedApprovedRequest(90018, [1]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
+  });
+
+  it('dispatches a specials-only request when the TVDB season lookup throws', async () => {
     tvShow = fakeShow(90015, [{ season_number: 0, air_date: '2019-12-25' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: new Error('connect ECONNREFUSED'),
     });
 
     const { entity } = await seedApprovedRequest(90015, [0]);

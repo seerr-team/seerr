@@ -590,13 +590,13 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
   private async getOfficialTvdbSeasons(
     tvdbId: number
-  ): Promise<TvdbOfficialSeason[]> {
+  ): Promise<TvdbOfficialSeason[] | null> {
     try {
       const tvdb = await Tvdb.getInstance();
 
       return await tvdb.getOfficialSeasons(tvdbId);
     } catch {
-      return [];
+      return null;
     }
   }
 
@@ -771,29 +771,54 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           (keyword) => keyword.id === ANIME_KEYWORD_ID
         );
 
+        const regularSeasons = entity.seasons
+          .map((season) => season.seasonNumber)
+          .filter((seasonNumber) => seasonNumber > 0);
+
         // shows TMDB has no TVDB ID for can number seasons differently from Sonarr,
         // unless TheTVDB is the metadata provider and the request used its numbers
         if (
+          regularSeasons.length > 0 &&
           !series.external_ids.tvdb_id &&
           settings.metadataSettings[isAnime ? 'anime' : 'tv'] !==
             MetadataProviderType.TVDB
         ) {
           const tvdbSeasons = await this.getOfficialTvdbSeasons(tvdbId);
 
-          const unmatchedSeasons = entity.seasons
-            .map((season) => season.seasonNumber)
-            .filter(
-              (seasonNumber) =>
-                seasonNumber > 0 &&
-                !this.seasonsMatch(
-                  series.seasons.find(
-                    (season) => season.season_number === seasonNumber
-                  ),
-                  tvdbSeasons.find(
-                    (season) => season.seasonNumber === seasonNumber
-                  )
-                )
+          if (!tvdbSeasons) {
+            const requestRepository = manager.getRepository(MediaRequest);
+            entity.status = MediaRequestStatus.FAILED;
+            await requestRepository.save(entity);
+
+            logger.warn(
+              'Could not confirm the TVDB season numbering for series request, marking status as FAILED',
+              {
+                label: 'Media Request',
+                requestId: entity.id,
+                mediaId: entity.media.id,
+                tvdbId,
+              }
             );
+
+            MediaRequest.sendNotification(
+              entity,
+              media,
+              Notification.MEDIA_FAILED
+            );
+            return false;
+          }
+
+          const unmatchedSeasons = regularSeasons.filter(
+            (seasonNumber) =>
+              !this.seasonsMatch(
+                series.seasons.find(
+                  (season) => season.season_number === seasonNumber
+                ),
+                tvdbSeasons.find(
+                  (season) => season.seasonNumber === seasonNumber
+                )
+              )
+          );
 
           if (tvdbSeasons.length > 0 && unmatchedSeasons.length > 0) {
             const requestRepository = manager.getRepository(MediaRequest);
