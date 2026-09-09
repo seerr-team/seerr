@@ -7,6 +7,9 @@ import type {
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TheMovieDb from '@server/api/themoviedb';
 import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
+import type { TmdbTvSeasonResult } from '@server/api/themoviedb/interfaces';
+import Tvdb from '@server/api/tvdb';
+import type { TvdbOfficialSeason } from '@server/api/tvdb/interfaces';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -18,7 +21,7 @@ import { MediaRequest } from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import notificationManager, { Notification } from '@server/lib/notifications';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { withNestedTransaction } from '@server/utils/nestedTransaction';
 import { isEqual, truncate } from 'lodash';
@@ -29,7 +32,7 @@ import type {
   RemoveEvent,
   UpdateEvent,
 } from 'typeorm';
-import { EventSubscriber, Not } from 'typeorm';
+import { EventSubscriber, IsNull, Not } from 'typeorm';
 
 const sanitizeDisplayName = (displayName: string): string => {
   return displayName
@@ -565,6 +568,49 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     return false;
   }
 
+  // a manual pick is refused by the backfill when another media row already
+  // owns that ID, so dispatch resolves it again
+  private async resolveMissingTvdbId(
+    tmdbId: number,
+    sonarr: SonarrAPI
+  ): Promise<number | undefined> {
+    try {
+      const tvdb = await Tvdb.getInstance();
+      const resolved = await tvdb.resolveTvdbId(tmdbId);
+
+      if (resolved) {
+        return resolved;
+      }
+    } catch {
+      // TheTVDB being unavailable must not skip the Sonarr fallback
+    }
+
+    return (await sonarr.getSeriesByTmdbId(tmdbId))?.tvdbId;
+  }
+
+  private async getOfficialTvdbSeasons(
+    tvdbId: number
+  ): Promise<TvdbOfficialSeason[]> {
+    try {
+      const tvdb = await Tvdb.getInstance();
+
+      return await tvdb.getOfficialSeasons(tvdbId);
+    } catch {
+      return [];
+    }
+  }
+
+  private seasonsMatch(
+    tmdbSeason: TmdbTvSeasonResult | undefined,
+    tvdbSeason: TvdbOfficialSeason | undefined
+  ): boolean {
+    if (!tmdbSeason?.air_date || !tvdbSeason?.year) {
+      return false;
+    }
+
+    return Number(tmdbSeason.air_date.slice(0, 4)) === tvdbSeason.year;
+  }
+
   public async sendToSonarr(
     entity: MediaRequest,
     manager: EntityManager
@@ -656,18 +702,123 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           url: SonarrAPI.buildUrl(sonarrSettings, '/api/v3'),
         });
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
-        const tvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
 
-        if (!tvdbId) {
-          const requestRepository = manager.getRepository(MediaRequest);
-          await mediaRepository.remove(media);
-          await requestRepository.remove(entity);
-          throw new Error('TVDB ID not found');
+        let resolvedTvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
+
+        if (!resolvedTvdbId) {
+          resolvedTvdbId = await this.resolveMissingTvdbId(
+            media.tmdbId,
+            sonarr
+          );
+
+          if (resolvedTvdbId) {
+            const backfillId = resolvedTvdbId;
+            const conflict = await mediaRepository.findOne({
+              where: { tvdbId: backfillId },
+            });
+
+            if (!conflict) {
+              try {
+                // only the empty column is written, in a savepoint, so neither a scan
+                // updating this row nor a row claiming the ID can break the request
+                await withNestedTransaction(manager, (nested) =>
+                  nested
+                    .getRepository(Media)
+                    .update(
+                      { id: media.id, tvdbId: IsNull() },
+                      { tvdbId: backfillId }
+                    )
+                );
+              } catch (e) {
+                const owner = await mediaRepository.findOne({
+                  where: { tvdbId: backfillId },
+                });
+
+                if (!owner) {
+                  throw e;
+                }
+              }
+            }
+          }
         }
+
+        if (!resolvedTvdbId) {
+          const requestRepository = manager.getRepository(MediaRequest);
+          entity.status = MediaRequestStatus.FAILED;
+          await requestRepository.save(entity);
+
+          logger.warn(
+            'Could not resolve a TVDB ID for series request, marking status as FAILED',
+            {
+              label: 'Media Request',
+              requestId: entity.id,
+              mediaId: entity.media.id,
+              tmdbId: media.tmdbId,
+            }
+          );
+
+          MediaRequest.sendNotification(
+            entity,
+            media,
+            Notification.MEDIA_FAILED
+          );
+          return false;
+        }
+
+        const tvdbId = resolvedTvdbId;
 
         const isAnime = series.keywords.results.some(
           (keyword) => keyword.id === ANIME_KEYWORD_ID
         );
+
+        // shows TMDB has no TVDB ID for can number seasons differently from Sonarr,
+        // unless TheTVDB is the metadata provider and the request used its numbers
+        if (
+          !series.external_ids.tvdb_id &&
+          settings.metadataSettings[isAnime ? 'anime' : 'tv'] !==
+            MetadataProviderType.TVDB
+        ) {
+          const tvdbSeasons = await this.getOfficialTvdbSeasons(tvdbId);
+
+          const unmatchedSeasons = entity.seasons
+            .map((season) => season.seasonNumber)
+            .filter(
+              (seasonNumber) =>
+                seasonNumber > 0 &&
+                !this.seasonsMatch(
+                  series.seasons.find(
+                    (season) => season.season_number === seasonNumber
+                  ),
+                  tvdbSeasons.find(
+                    (season) => season.seasonNumber === seasonNumber
+                  )
+                )
+            );
+
+          if (tvdbSeasons.length > 0 && unmatchedSeasons.length > 0) {
+            const requestRepository = manager.getRepository(MediaRequest);
+            entity.status = MediaRequestStatus.FAILED;
+            await requestRepository.save(entity);
+
+            logger.warn(
+              'Requested seasons do not match the TVDB season numbering, marking status as FAILED',
+              {
+                label: 'Media Request',
+                requestId: entity.id,
+                mediaId: entity.media.id,
+                tvdbId,
+                unmatchedSeasons,
+              }
+            );
+
+            MediaRequest.sendNotification(
+              entity,
+              media,
+              Notification.MEDIA_FAILED
+            );
+            return false;
+          }
+        }
 
         // seriesType only controls how Sonarr parses/numbers episodes
         // it is sent in the addSeries payload and must not gate anime routing
