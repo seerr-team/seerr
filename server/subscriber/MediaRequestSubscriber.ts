@@ -14,6 +14,7 @@ import type {
 import Tvdb from '@server/api/tvdb';
 import type { TvdbOfficialSeason } from '@server/api/tvdb/interfaces';
 import {
+  MediaRequestFailureReason,
   MediaRequestStatus,
   MediaStatus,
   MediaType,
@@ -27,6 +28,7 @@ import notificationManager, { Notification } from '@server/lib/notifications';
 import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { withNestedTransaction } from '@server/utils/nestedTransaction';
+import { isAxiosError } from 'axios';
 import { isEqual, truncate } from 'lodash';
 import type {
   EntityManager,
@@ -36,6 +38,21 @@ import type {
   UpdateEvent,
 } from 'typeorm';
 import { EventSubscriber, IsNull, Not } from 'typeorm';
+
+// the *arr API wrappers rethrow with the original error as cause, sometimes nested
+const isUnreachable = (error: unknown): boolean => {
+  let current = error;
+
+  while (current instanceof Error) {
+    if (isAxiosError(current)) {
+      return !current.response;
+    }
+
+    current = current.cause;
+  }
+
+  return false;
+};
 
 const sanitizeDisplayName = (displayName: string): string => {
   return displayName
@@ -261,6 +278,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
     if (entity.status !== MediaRequestStatus.FAILED) {
       entity.status = MediaRequestStatus.FAILED;
+      entity.failureReason = MediaRequestFailureReason.SERVER_NOT_FOUND;
       await manager.getRepository(MediaRequest).save(entity);
       MediaRequest.sendNotification(entity, media, Notification.MEDIA_FAILED);
     }
@@ -491,12 +509,15 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
               radarrSettings?.id;
             await mediaRepository.save(media);
           })
-          .catch(async () => {
+          .catch(async (e) => {
             try {
               const requestRepository = getRepository(MediaRequest);
 
               if (entity.status !== MediaRequestStatus.FAILED) {
                 entity.status = MediaRequestStatus.FAILED;
+                entity.failureReason = isUnreachable(e)
+                  ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+                  : MediaRequestFailureReason.DISPATCH_FAILED;
                 await requestRepository.save(entity);
               }
             } catch (saveError) {
@@ -548,6 +569,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
+          entity.failureReason = MediaRequestFailureReason.SERVICE_UNREACHABLE;
           await requestRepository.save(entity);
 
           logger.warn(
@@ -664,6 +686,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     if (!tvdbSeasons) {
       const requestRepository = manager.getRepository(MediaRequest);
       entity.status = MediaRequestStatus.FAILED;
+      entity.failureReason =
+        MediaRequestFailureReason.SEASON_NUMBERING_UNVERIFIED;
       await requestRepository.save(entity);
 
       logger.warn(
@@ -693,6 +717,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     if (tvdbSeasons.length > 0 && unmatchedSeasons.length > 0) {
       const requestRepository = manager.getRepository(MediaRequest);
       entity.status = MediaRequestStatus.FAILED;
+      entity.failureReason =
+        MediaRequestFailureReason.SEASON_NUMBERING_MISMATCH;
       await requestRepository.save(entity);
 
       logger.warn(
@@ -852,6 +878,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         if (!resolvedTvdbId) {
           const requestRepository = manager.getRepository(MediaRequest);
           entity.status = MediaRequestStatus.FAILED;
+          entity.failureReason = MediaRequestFailureReason.TVDB_ID_UNRESOLVED;
           await requestRepository.save(entity);
 
           logger.warn(
@@ -1086,12 +1113,15 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
               sonarrSettings?.id;
             await mediaRepository.save(media);
           })
-          .catch(async () => {
+          .catch(async (e) => {
             try {
               const requestRepository = getRepository(MediaRequest);
 
               if (entity.status !== MediaRequestStatus.FAILED) {
                 entity.status = MediaRequestStatus.FAILED;
+                entity.failureReason = isUnreachable(e)
+                  ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+                  : MediaRequestFailureReason.DISPATCH_FAILED;
                 await requestRepository.save(entity);
               }
             } catch (saveError) {
@@ -1144,6 +1174,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
+          entity.failureReason = MediaRequestFailureReason.SERVICE_UNREACHABLE;
           await requestRepository.save(entity);
 
           logger.warn(
