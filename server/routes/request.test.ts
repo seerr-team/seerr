@@ -11,6 +11,7 @@ import type {
 } from '@server/api/themoviedb/interfaces';
 import Tvdb from '@server/api/tvdb';
 import {
+  MediaRequestFailureReason,
   MediaRequestStatus,
   MediaStatus,
   MediaType,
@@ -1706,6 +1707,10 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
       where: { id: pending.id },
     });
     assert.strictEqual(persisted.status, MediaRequestStatus.FAILED);
+    assert.strictEqual(
+      persisted.failureReason,
+      MediaRequestFailureReason.SERVER_NOT_FOUND
+    );
 
     const media = await getRepository(Media).findOneOrFail({
       where: { id: pending.media.id },
