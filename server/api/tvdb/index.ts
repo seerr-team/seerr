@@ -13,6 +13,7 @@ import {
   type TvdbBaseResponse,
   type TvdbEpisode,
   type TvdbLoginResponse,
+  type TvdbOfficialSeason,
   type TvdbSearchByRemoteIdResult,
   type TvdbSeasonDetails,
   type TvdbSeriesBaseRecord,
@@ -304,6 +305,37 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       );
       return null;
     }
+  }
+
+  public async getOfficialSeasons(
+    tvdbId: number
+  ): Promise<TvdbOfficialSeason[] | null> {
+    await this.refreshToken();
+
+    const tvdbData = await this.fetchTvdbShowData(tvdbId);
+
+    // an incomplete record confirms nothing, unlike a show with no official seasons
+    if (!tvdbData?.seasons || !tvdbData.episodes) {
+      return null;
+    }
+
+    return tvdbData.seasons
+      .filter((season) => season.type?.type === 'official' && season.number > 0)
+      .sort((a, b) => a.number - b.number)
+      .map((season) => {
+        // the season record's own year is null on this endpoint
+        const airDates = tvdbData.episodes
+          .filter(
+            (episode) => episode.seasonNumber === season.number && episode.aired
+          )
+          .map((episode) => episode.aired)
+          .sort();
+
+        return {
+          seasonNumber: season.number,
+          firstAired: airDates[0] ?? null,
+        };
+      });
   }
 
   private async enrichTmdbShowWithTvdbData(

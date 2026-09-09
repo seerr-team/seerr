@@ -146,4 +146,19 @@ describe('MediaSubscriber', () => {
       assert.strictEqual(season.status, MediaRequestStatus.COMPLETED);
     }
   });
+
+  it('keeps a TVDB ID stored after a copy of the title was loaded', async () => {
+    const mediaRepo = getRepository(Media);
+
+    const { id } = await mediaRepo.save(
+      new Media({ mediaType: MediaType.TV, tmdbId: 67891 })
+    );
+    const stale = await mediaRepo.findOneOrFail({ where: { id } });
+    await mediaRepo.update(id, { tvdbId: 81189 });
+
+    await mediaRepo.save(stale);
+
+    const persisted = await mediaRepo.findOneOrFail({ where: { id } });
+    assert.strictEqual(persisted.tvdbId, 81189);
+  });
 });
