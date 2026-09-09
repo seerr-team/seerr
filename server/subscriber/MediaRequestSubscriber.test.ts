@@ -1,8 +1,17 @@
-import type { AddSeriesOptions } from '@server/api/servarr/sonarr';
+import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+
+import type {
+  AddSeriesOptions,
+  SonarrSeries,
+} from '@server/api/servarr/sonarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TheMovieDb from '@server/api/themoviedb';
 import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import type { TmdbTvDetails } from '@server/api/themoviedb/interfaces';
+import Tvdb from '@server/api/tvdb';
+import type { TvdbOfficialSeason } from '@server/api/tvdb/interfaces';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -10,17 +19,235 @@ import {
 } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
-import MediaRequest from '@server/entity/MediaRequest';
+import { MediaRequest } from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
+import { Notification } from '@server/lib/notifications';
 import { Permission } from '@server/lib/permissions';
-import type { SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { setupTestDb } from '@server/test/db';
-import assert from 'node:assert/strict';
-import { beforeEach, describe, it, mock } from 'node:test';
+import { Repository } from 'typeorm';
+
+type RepositoryMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
+
+const repositorySave = Repository.prototype.save as unknown as RepositoryMethod;
+const repositoryUpdate = Repository.prototype
+  .update as unknown as RepositoryMethod;
+
+let tvShow: TmdbTvDetails;
+
+Object.defineProperty(TheMovieDb.prototype, 'getTvShow', {
+  get() {
+    return async () => tvShow;
+  },
+  set() {},
+  configurable: true,
+});
+
+let dispatchSettled: Promise<void> | undefined;
+let settleDispatch: () => void = () => undefined;
+
+// the detached addSeries chain calls clearCache in its finally, after its writes
+Object.defineProperty(SonarrAPI.prototype, 'clearCache', {
+  get() {
+    return () => settleDispatch();
+  },
+  set() {},
+  configurable: true,
+});
+
+function fakeShow(
+  tmdbId: number,
+  seasons: { season_number: number; air_date: string }[],
+  tvdbId?: number
+): TmdbTvDetails {
+  return {
+    id: tmdbId,
+    name: 'Test Show',
+    external_ids: { tvdb_id: tvdbId },
+    keywords: { results: [] },
+    seasons: seasons.map((season) => ({ ...season, episode_count: 10 })),
+  } as unknown as TmdbTvDetails;
+}
+
+function configureSonarr(): void {
+  getSettings().sonarr = [
+    {
+      id: 0,
+      name: 'Sonarr',
+      hostname: 'localhost',
+      port: 8989,
+      apiKey: 'test-key',
+      baseUrl: '',
+      useSsl: false,
+      activeProfileId: 1,
+      activeProfileName: 'HD',
+      activeDirectory: '/tv',
+      activeLanguageProfileId: 1,
+      animeTags: [],
+      seriesType: 'standard',
+      animeSeriesType: 'anime',
+      monitorNewItems: 'all',
+      enableSeasonFolders: true,
+      is4k: false,
+      tags: [],
+      isDefault: true,
+      syncEnabled: true,
+      preventSearch: false,
+      tagRequests: false,
+      overrideRule: [],
+      externalUrl: '',
+    },
+  ];
+}
+
+function mockSendNotification() {
+  return mock.method(MediaRequest, 'sendNotification', async () => undefined)
+    .mock;
+}
+
+let sendNotification: ReturnType<typeof mockSendNotification>;
+
+function stubProviders({
+  resolveTvdbId = null,
+  officialSeasons = [],
+  sonarrSeries = null,
+}: {
+  resolveTvdbId?: number | null | (() => Promise<number | null>);
+  officialSeasons?:
+    | TvdbOfficialSeason[]
+    | null
+    | Error
+    | ((tvdbId: number) => TvdbOfficialSeason[]);
+  sonarrSeries?: Partial<SonarrSeries> | null;
+}) {
+  mock.method(
+    Tvdb,
+    'getInstance',
+    async () =>
+      ({
+        resolveTvdbId: async () =>
+          typeof resolveTvdbId === 'function' ? resolveTvdbId() : resolveTvdbId,
+        getOfficialSeasons: async (tvdbId: number) => {
+          if (officialSeasons instanceof Error) {
+            throw officialSeasons;
+          }
+
+          return typeof officialSeasons === 'function'
+            ? officialSeasons(tvdbId)
+            : officialSeasons;
+        },
+      }) as unknown as Tvdb
+  );
+
+  mock.method(
+    SonarrAPI.prototype,
+    'getSeriesByTmdbId',
+    async () => sonarrSeries as SonarrSeries | null
+  );
+
+  return mock.method(SonarrAPI.prototype, 'addSeries', async () => {
+    dispatchSettled = new Promise((resolve) => {
+      settleDispatch = () => resolve();
+    });
+
+    return { id: 1, titleSlug: 'test-show' } as unknown as SonarrSeries;
+  }).mock;
+}
+
+async function seedApprovedRequest(
+  tmdbId: number,
+  seasonNumbers: number[],
+  tvdbId?: number
+) {
+  const requester = await getRepository(User).findOneOrFail({
+    where: { email: 'demo@seerr.dev' },
+  });
+
+  const media = await getRepository(Media).save(
+    new Media({
+      mediaType: MediaType.TV,
+      tmdbId,
+      tvdbId,
+      status: MediaStatus.PENDING,
+      status4k: MediaStatus.UNKNOWN,
+    })
+  );
+
+  // insert with listeners off so the subscriber under test does not run on seed
+  const inserted = await getRepository(MediaRequest)
+    .createQueryBuilder()
+    .insert()
+    .into(MediaRequest)
+    .values({
+      status: MediaRequestStatus.APPROVED,
+      media: { id: media.id },
+      requestedBy: { id: requester.id },
+      type: MediaType.TV,
+      is4k: false,
+    })
+    .callListeners(false)
+    .execute();
+
+  const requestId = inserted.identifiers[0].id as number;
+
+  await getRepository(SeasonRequest).save(
+    seasonNumbers.map(
+      (seasonNumber) =>
+        new SeasonRequest({
+          seasonNumber,
+          status: MediaRequestStatus.APPROVED,
+          request: { id: requestId } as MediaRequest,
+        })
+    )
+  );
+
+  const entity = await getRepository(MediaRequest).findOneOrFail({
+    where: { id: requestId },
+    relations: { media: true, seasons: true, requestedBy: true },
+  });
+
+  return { entity, media };
+}
+
+async function run(entity: MediaRequest) {
+  dispatchSettled = undefined;
+
+  await new MediaRequestSubscriber().sendToSonarr(
+    entity,
+    getRepository(MediaRequest).manager
+  );
+
+  await dispatchSettled;
+}
+
+function storedMedia(id: number) {
+  return getRepository(Media).findOneOrFail({ where: { id } });
+}
+
+function storedRequest(id: number) {
+  return getRepository(MediaRequest).findOneOrFail({ where: { id } });
+}
+
+function useTvdbProvider(t: TestContext) {
+  const { metadataSettings } = getSettings();
+  const prior = metadataSettings.tv;
+  metadataSettings.tv = MetadataProviderType.TVDB;
+  t.after(() => {
+    metadataSettings.tv = prior;
+  });
+}
+
+setupTestDb();
+
+beforeEach(() => {
+  configureSonarr();
+  sendNotification = mockSendNotification();
+});
+
+afterEach(() => mock.restoreAll());
 
 function fakeTmdbShow(
   tmdbId: number,
@@ -71,64 +298,6 @@ function fakeTmdbShow(
     },
     videos: { results: [] },
   } as unknown as TmdbTvDetails;
-}
-
-let getTvShowImpl: () => Promise<TmdbTvDetails> = async () => fakeTmdbShow(1);
-
-Object.defineProperty(TheMovieDb.prototype, 'getTvShow', {
-  set() {},
-  get() {
-    return async () => getTvShowImpl();
-  },
-  configurable: true,
-});
-
-let addSeriesOptions: AddSeriesOptions | null = null;
-
-Object.defineProperty(SonarrAPI.prototype, 'addSeries', {
-  set() {},
-  get() {
-    return async (options: AddSeriesOptions) => {
-      addSeriesOptions = options;
-      return { id: 1, titleSlug: 'test-show' };
-    };
-  },
-  configurable: true,
-});
-
-mock.method(MediaRequest, 'sendNotification', async () => undefined);
-
-setupTestDb();
-
-function configureSonarr(overrides: Partial<SonarrSettings> = {}): void {
-  const settings = getSettings();
-  settings.sonarr = [
-    {
-      id: 0,
-      name: 'Sonarr',
-      hostname: 'localhost',
-      port: 8989,
-      apiKey: 'test-key',
-      baseUrl: '',
-      useSsl: false,
-      activeProfileId: 1,
-      activeDirectory: '/tv',
-      activeLanguageProfileId: 1,
-      activeAnimeProfileId: undefined,
-      activeAnimeDirectory: '',
-      activeAnimeLanguageProfileId: undefined,
-      animeTags: [],
-      is4k: false,
-      enableSeasonFolders: true,
-      tags: [],
-      isDefault: true,
-      syncEnabled: true,
-      preventSearch: false,
-      externalUrl: '',
-      ...overrides,
-    },
-  ] as SonarrSettings[];
-  settings.radarr = [];
 }
 
 async function seedApprovedTvRequest(
@@ -195,26 +364,29 @@ async function sendToSonarr(request: MediaRequest): Promise<void> {
 }
 
 describe('MediaRequestSubscriber', () => {
+  let addSeries: ReturnType<typeof stubProviders>;
+
   beforeEach(() => {
-    addSeriesOptions = null;
-    getTvShowImpl = async () => fakeTmdbShow(1050, [ANIME_KEYWORD_ID]);
+    addSeries = stubProviders({});
+    tvShow = fakeTmdbShow(1050, [ANIME_KEYWORD_ID]);
   });
 
   describe('sonarr anime routing', () => {
     it('uses the anime directory and profile when the request stores no overrides', async () => {
-      configureSonarr({
+      Object.assign(getSettings().sonarr[0], {
         activeAnimeDirectory: '/anime',
         activeAnimeProfileId: 7,
       });
 
       await sendToSonarr(await seedApprovedTvRequest());
 
-      assert.equal(addSeriesOptions?.rootFolderPath, '/anime');
-      assert.equal(addSeriesOptions?.profileId, 7);
+      const options = addSeries.calls[0].arguments[0] as AddSeriesOptions;
+      assert.equal(options.rootFolderPath, '/anime');
+      assert.equal(options.profileId, 7);
     });
 
     it('honors a stored override that matches the standard directory', async () => {
-      configureSonarr({
+      Object.assign(getSettings().sonarr[0], {
         activeAnimeDirectory: '/anime',
         activeAnimeProfileId: 7,
       });
@@ -223,12 +395,15 @@ describe('MediaRequestSubscriber', () => {
         await seedApprovedTvRequest({ rootFolder: '/tv', profileId: 1 })
       );
 
-      assert.equal(addSeriesOptions?.rootFolderPath, '/tv');
-      assert.equal(addSeriesOptions?.profileId, 1);
+      const options = addSeries.calls[0].arguments[0] as AddSeriesOptions;
+      assert.equal(options.rootFolderPath, '/tv');
+      assert.equal(options.profileId, 1);
     });
 
     it('stores the anime default an advanced requester sent as null and dispatches it', async () => {
-      configureSonarr({ activeAnimeDirectory: '/anime' });
+      Object.assign(getSettings().sonarr[0], {
+        activeAnimeDirectory: '/anime',
+      });
 
       const userRepo = getRepository(User);
       const requester = await userRepo.findOneOrFail({
@@ -255,8 +430,392 @@ describe('MediaRequestSubscriber', () => {
       const saved = await getRepository(MediaRequest).findOneOrFail({
         where: { id: request.id },
       });
+      const options = addSeries.calls[0].arguments[0] as AddSeriesOptions;
       assert.equal(saved.rootFolder, null);
-      assert.equal(addSeriesOptions?.rootFolderPath, '/anime');
+      assert.equal(options.rootFolderPath, '/anime');
     });
+  });
+});
+
+describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
+  it('persists a TVDB ID resolved from TheTVDB', async () => {
+    tvShow = fakeShow(90001, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90001, [1]);
+    await run(entity);
+
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184871);
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('keeps a status a scan wrote while the ID was being resolved', async () => {
+    tvShow = fakeShow(90006, [{ season_number: 1, air_date: '2020-01-05' }]);
+    let mediaId = 0;
+    const addSeries = stubProviders({
+      resolveTvdbId: async () => {
+        await getRepository(Media).update(mediaId, {
+          status: MediaStatus.PARTIALLY_AVAILABLE,
+        });
+        return 184871;
+      },
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90006, [1]);
+    mediaId = media.id;
+    await run(entity);
+
+    const stored = await storedMedia(media.id);
+    assert.strictEqual(stored.status, MediaStatus.PARTIALLY_AVAILABLE);
+    assert.strictEqual(stored.tvdbId, 184871);
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('sends the TVDB ID another request stored while this one was resolving', async () => {
+    tvShow = fakeShow(90007, [{ season_number: 1, air_date: '2020-01-05' }]);
+    let mediaId = 0;
+    const addSeries = stubProviders({
+      resolveTvdbId: async () => {
+        await getRepository(Media).update(mediaId, { tvdbId: 184872 });
+        return 184871;
+      },
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90007, [1]);
+    mediaId = media.id;
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { tvdbid: number };
+    assert.strictEqual(options.tvdbid, 184872);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184872);
+  });
+
+  it('fails the request when the TVDB ID another request stored does not match', async () => {
+    tvShow = fakeShow(90008, [{ season_number: 1, air_date: '2020-01-05' }]);
+    let mediaId = 0;
+    const addSeries = stubProviders({
+      resolveTvdbId: async () => {
+        await getRepository(Media).update(mediaId, { tvdbId: 184872 });
+        return 184871;
+      },
+      officialSeasons: (tvdbId) => [
+        {
+          seasonNumber: 1,
+          firstAired: tvdbId === 184871 ? '2020-01-05' : '2017-08-01',
+        },
+      ],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90008, [1]);
+    mediaId = media.id;
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+  });
+
+  it('falls back to Sonarr when TheTVDB cannot resolve the ID', async () => {
+    tvShow = fakeShow(90002, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: null,
+      sonarrSeries: { tvdbId: 555555 },
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90002, [1]);
+    await run(entity);
+
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 555555);
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('skips the backfill when another media row already owns the ID', async () => {
+    tvShow = fakeShow(90003, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    await getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.TV,
+        tmdbId: 90099,
+        tvdbId: 184871,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+      })
+    );
+
+    const { entity, media } = await seedApprovedRequest(90003, [1]);
+    await run(entity);
+
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('still dispatches when another row claims the ID while it is being stored', async (t) => {
+    tvShow = fakeShow(90005, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184872,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90005, [1]);
+
+    let claimed = false;
+    t.mock.method(
+      Repository.prototype as unknown as { update: RepositoryMethod },
+      'update',
+      async function (this: unknown, ...args: unknown[]) {
+        if (!claimed && (args[0] as { id?: number }).id === media.id) {
+          claimed = true;
+          await repositorySave.call(
+            this,
+            new Media({
+              mediaType: MediaType.TV,
+              tmdbId: 90098,
+              tvdbId: 184872,
+              status: MediaStatus.UNKNOWN,
+              status4k: MediaStatus.UNKNOWN,
+            })
+          );
+        }
+
+        return repositoryUpdate.apply(this, args);
+      }
+    );
+
+    await run(entity);
+
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
+    assert.strictEqual(addSeries.callCount(), 1);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
+  });
+
+  it('fails the request without deleting it when nothing resolves the ID', async () => {
+    tvShow = fakeShow(90004, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: null,
+      sonarrSeries: null,
+    });
+
+    const { entity, media } = await seedApprovedRequest(90004, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(sendNotification.callCount(), 1);
+    assert.strictEqual(
+      sendNotification.calls[0].arguments[2],
+      Notification.MEDIA_FAILED
+    );
+    await assert.doesNotReject(() => storedMedia(media.id));
+  });
+});
+
+describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
+  it('fails the request when a requested season does not match TVDB', async () => {
+    tvShow = fakeShow(90011, [{ season_number: 8, air_date: '2024-09-24' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90011, [8]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(
+      sendNotification.calls[0].arguments[2],
+      Notification.MEDIA_FAILED
+    );
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
+  });
+
+  it('dispatches TheTVDB season numbers when TheTVDB is the metadata provider', async (t) => {
+    useTvdbProvider(t);
+    tvShow = fakeShow(90022, [{ season_number: 8, air_date: '2024-09-24' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90022, [8]);
+    await run(entity);
+
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('checks a listing picked by name when TheTVDB is the metadata provider', async (t) => {
+    useTvdbProvider(t);
+    tvShow = fakeShow(90024, [{ season_number: 8, air_date: '2024-09-24' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: null,
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90024, [8], 184871);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+  });
+
+  it('fails the whole request when only one of two seasons matches', async () => {
+    tvShow = fakeShow(90012, [
+      { season_number: 1, air_date: '2020-01-05' },
+      { season_number: 2, air_date: '2021-01-05' },
+    ]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [
+        { seasonNumber: 1, firstAired: '2020-01-05' },
+        { seasonNumber: 2, firstAired: '2019-01-05' },
+      ],
+    });
+
+    const { entity } = await seedApprovedRequest(90012, [1, 2]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(sendNotification.callCount(), 1);
+  });
+
+  it('fails the request when a season premiered months apart in the same year', async () => {
+    tvShow = fakeShow(90026, [{ season_number: 1, air_date: '2024-07-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2024-01-10' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90026, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+  });
+
+  it('dispatches a season whose premieres are one day apart', async () => {
+    tvShow = fakeShow(90027, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-06' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90027, [1]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('dispatches a request mixing specials with a matching season', async () => {
+    tvShow = fakeShow(90014, [
+      { season_number: 0, air_date: '2019-12-25' },
+      { season_number: 1, air_date: '2020-01-05' },
+    ]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90014, [0, 1]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+
+    const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+    assert.deepStrictEqual(options.seasons.sort(), [0, 1]);
+  });
+
+  it('fails the request when the TVDB season lookup throws', async () => {
+    tvShow = fakeShow(90016, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: new Error('connect ECONNREFUSED'),
+    });
+
+    const { entity } = await seedApprovedRequest(90016, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+    assert.strictEqual(
+      sendNotification.calls[0].arguments[2],
+      Notification.MEDIA_FAILED
+    );
+  });
+
+  it('dispatches when TheTVDB confirms the show has no official seasons', async () => {
+    tvShow = fakeShow(90018, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [],
+    });
+
+    const { entity } = await seedApprovedRequest(90018, [1]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
+  });
+
+  it('dispatches a specials-only request when the TVDB season lookup throws', async () => {
+    tvShow = fakeShow(90015, [{ season_number: 0, air_date: '2019-12-25' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: new Error('connect ECONNREFUSED'),
+    });
+
+    const { entity } = await seedApprovedRequest(90015, [0]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
+  });
+
+  it('does not guard shows TMDB already has a TVDB ID for', async () => {
+    tvShow = fakeShow(
+      90013,
+      [{ season_number: 8, air_date: '2024-09-24' }],
+      184871
+    );
+    const addSeries = stubProviders({
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90013, [8]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
   });
 });

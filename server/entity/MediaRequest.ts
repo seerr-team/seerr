@@ -33,6 +33,7 @@ import {
   Column,
   Entity,
   Index,
+  IsNull,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
@@ -465,6 +466,47 @@ export class MediaRequest {
         finalSeasons.length > (quotas.tv.remaining ?? 0)
       ) {
         throw new QuotaRestrictedError('Series Quota exceeded.');
+      }
+
+      // only a request that passed validation may give an existing title its TVDB ID
+      if (media.id) {
+        const resolvedTvdbId =
+          media.tvdbId ?? requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
+
+        if (resolvedTvdbId && resolvedTvdbId !== media.tvdbId) {
+          const conflict = await mediaRepository.findOne({
+            where: { tvdbId: resolvedTvdbId },
+          });
+
+          // written alone so a unique violation can't roll back the status changes above
+          if (!conflict) {
+            try {
+              const { affected } = await mediaRepository.update(
+                { id: media.id, tvdbId: IsNull() },
+                { tvdbId: resolvedTvdbId }
+              );
+              if (affected) {
+                media.tvdbId = resolvedTvdbId;
+              }
+            } catch (e) {
+              logger.warn('Failed to persist TVDB ID for existing media', {
+                label: 'Media Request',
+                mediaId: media.id,
+                tvdbId: resolvedTvdbId,
+                errorMessage: e instanceof Error ? e.message : String(e),
+              });
+            }
+          } else {
+            logger.info(
+              'Skipped TVDB ID backfill, already owned by another media row',
+              {
+                label: 'Media Request',
+                mediaId: media.id,
+                tvdbId: resolvedTvdbId,
+              }
+            );
+          }
+        }
       }
 
       await mediaRepository.save(media);

@@ -145,6 +145,11 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
       return;
     }
 
+    // a copy loaded before a request stored the TVDB ID would save its NULL back
+    if (event.entity.tvdbId === null && event.databaseEntity.tvdbId) {
+      event.entity.tvdbId = event.databaseEntity.tvdbId;
+    }
+
     // Manually load related seasons into databaseEntity
     // for seasonStatusCheck in afterUpdate
     const seasons = await event.manager
