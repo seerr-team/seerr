@@ -717,27 +717,14 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     tvdbId: number
   ): Promise<number | undefined> {
     const mediaRepository = manager.getRepository(Media);
-    const conflict = await mediaRepository.findOne({ where: { tvdbId } });
+    // only the empty column is written, so a concurrent scan's changes survive
+    const { affected } = await mediaRepository.update(
+      { id: mediaId, tvdbId: IsNull() },
+      { tvdbId }
+    );
 
-    if (!conflict) {
-      try {
-        // only the empty column, in a savepoint, so a scan or an ID claim can't fail the request
-        const { affected } = await withNestedTransaction(manager, (nested) =>
-          nested
-            .getRepository(Media)
-            .update({ id: mediaId, tvdbId: IsNull() }, { tvdbId })
-        );
-
-        if (affected) {
-          return tvdbId;
-        }
-      } catch (e) {
-        const owner = await mediaRepository.findOne({ where: { tvdbId } });
-
-        if (!owner) {
-          throw e;
-        }
-      }
+    if (affected) {
+      return tvdbId;
     }
 
     const media = await mediaRepository.findOne({ where: { id: mediaId } });

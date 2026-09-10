@@ -34,13 +34,11 @@ import {
   Column,
   Entity,
   Index,
-  IsNull,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
   RelationCount,
   UpdateDateColumn,
-  type Repository,
 } from 'typeorm';
 import Media from './Media';
 import SeasonRequest from './SeasonRequest';
@@ -80,38 +78,6 @@ export class MediaRequest {
         MediaRequest.createRequest(body, user, options)
       )
     );
-  }
-
-  private static async saveMediaDroppingTvdbIdOnConflict(
-    mediaRepository: Repository<Media>,
-    media: Media
-  ): Promise<void> {
-    try {
-      await mediaRepository.save(media);
-    } catch (e) {
-      if (!media.tvdbId) {
-        throw e;
-      }
-
-      const owner = await mediaRepository.findOne({
-        where: { tvdbId: media.tvdbId },
-      });
-
-      // an unowned ID means the save failed for another reason
-      if (!owner || owner.id === media.id) {
-        throw e;
-      }
-
-      logger.warn('Dropped TVDB ID after a conflict on save', {
-        label: 'Media Request',
-        tmdbId: media.tmdbId,
-        tvdbId: media.tvdbId,
-        errorMessage: e instanceof Error ? e.message : String(e),
-      });
-
-      media.tvdbId = undefined;
-      await mediaRepository.save(media);
-    }
   }
 
   private static async createRequest(
@@ -223,27 +189,9 @@ export class MediaRequest {
     });
 
     if (!media) {
-      let tvdbId = tmdbMedia.external_ids.tvdb_id;
-
-      if (tvdbId) {
-        const conflict = await mediaRepository.findOne({ where: { tvdbId } });
-
-        if (conflict) {
-          logger.info(
-            'Skipped TVDB ID on new media, already owned by another media row',
-            {
-              label: 'Media Request',
-              tmdbId: tmdbMedia.id,
-              tvdbId,
-            }
-          );
-          tvdbId = undefined;
-        }
-      }
-
       media = new Media({
         tmdbId: tmdbMedia.id,
-        tvdbId,
+        tvdbId: tmdbMedia.external_ids.tvdb_id,
         status: !requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         status4k: requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         mediaType: requestBody.mediaType,
@@ -274,6 +222,8 @@ export class MediaRequest {
       ) {
         media.status4k = MediaStatus.PENDING;
       }
+
+      media.tvdbId = media.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
     }
 
     const existing = await requestRepository
@@ -401,10 +351,7 @@ export class MediaRequest {
     }
 
     if (requestBody.mediaType === MediaType.MOVIE) {
-      await MediaRequest.saveMediaDroppingTvdbIdOnConflict(
-        mediaRepository,
-        media
-      );
+      await mediaRepository.save(media);
 
       const request = new MediaRequest({
         type: MediaType.MOVIE,
@@ -524,50 +471,7 @@ export class MediaRequest {
         throw new QuotaRestrictedError('Series Quota exceeded.');
       }
 
-      // only a request that passed validation may give an existing title its TVDB ID
-      if (media.id) {
-        const resolvedTvdbId = media.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
-
-        if (resolvedTvdbId && resolvedTvdbId !== media.tvdbId) {
-          const conflict = await mediaRepository.findOne({
-            where: { tvdbId: resolvedTvdbId },
-          });
-
-          // written alone so a unique violation can't roll back the status changes above
-          if (!conflict) {
-            try {
-              const { affected } = await mediaRepository.update(
-                { id: media.id, tvdbId: IsNull() },
-                { tvdbId: resolvedTvdbId }
-              );
-              if (affected) {
-                media.tvdbId = resolvedTvdbId;
-              }
-            } catch (e) {
-              logger.warn('Failed to persist TVDB ID for existing media', {
-                label: 'Media Request',
-                mediaId: media.id,
-                tvdbId: resolvedTvdbId,
-                errorMessage: e instanceof Error ? e.message : String(e),
-              });
-            }
-          } else {
-            logger.info(
-              'Skipped TVDB ID backfill, already owned by another media row',
-              {
-                label: 'Media Request',
-                mediaId: media.id,
-                tvdbId: resolvedTvdbId,
-              }
-            );
-          }
-        }
-      }
-
-      await MediaRequest.saveMediaDroppingTvdbIdOnConflict(
-        mediaRepository,
-        media
-      );
+      await mediaRepository.save(media);
 
       const request = new MediaRequest({
         type: MediaType.TV,

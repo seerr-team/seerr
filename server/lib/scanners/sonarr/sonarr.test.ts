@@ -1597,6 +1597,81 @@ describe('Sonarr Scanner', () => {
         MediaStatus.PROCESSING
       );
     });
+
+    it('leaves the request alone when the downloading server fails to scan one of two entries sharing a TVDB ID', async () => {
+      const mediaRepository = getRepository(Media);
+      const requestRepository = getRepository(MediaRequest);
+      const seasonRequestRepository = getRepository(SeasonRequest);
+      const request = await seedShowRequest(
+        2130,
+        770,
+        MediaStatus.PARTIALLY_AVAILABLE,
+        [MediaStatus.AVAILABLE, MediaStatus.PROCESSING],
+        [1, 2]
+      );
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 2131,
+          tvdbId: 770,
+          mediaType: MediaType.TV,
+          status: MediaStatus.UNKNOWN,
+        })
+      );
+
+      const delivered = await seasonRequestRepository.findOneOrFail({
+        where: { request: { id: request.id }, seasonNumber: 1 },
+      });
+      delivered.status = MediaRequestStatus.COMPLETED;
+      await seasonRequestRepository.save(delivered);
+
+      configureTwoServers();
+      queueServerResponses([
+        [
+          fakeSonarrSeries({
+            tvdbId: 770,
+            id: 200,
+            seasons: [sonarrSeason(1, true, 10), sonarrSeason(2, true, 0)],
+          }),
+        ],
+        [
+          fakeSonarrSeries({
+            tvdbId: 770,
+            id: 100,
+            seasons: [sonarrSeason(1, true, 10), sonarrSeason(2, false, 0)],
+          }),
+        ],
+      ]);
+
+      // Only the requested entry's lookup on the downloading server fails, as it is scanned first.
+      let requestedLookups = 0;
+      getTvShowImpl = async ({ tvId }) => {
+        if (tvId === 2130 && requestedLookups++ === 0) {
+          throw new Error('TMDB unavailable');
+        }
+
+        return twoSeasonTmdbShow(tvId);
+      };
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const media = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 2130 },
+        relations: ['seasons'],
+      });
+      const updated = await requestRepository.findOneOrFail({
+        where: { id: request.id },
+      });
+
+      assert.strictEqual(updated.status, MediaRequestStatus.APPROVED);
+      assert.deepStrictEqual(
+        updated.seasons.map((s) => s.seasonNumber),
+        [1, 2]
+      );
+      assert.strictEqual(
+        media.seasons.find((s) => s.seasonNumber === 2)?.status,
+        MediaStatus.PROCESSING
+      );
+    });
   });
 
   describe('abandoned season handling', () => {
@@ -1879,6 +1954,153 @@ describe('Sonarr Scanner', () => {
         await scanMappedShow(2022, 562),
         MediaStatus.AVAILABLE
       );
+    });
+  });
+
+  describe('split catalog', () => {
+    async function seedSplitRows() {
+      const mediaRepository = getRepository(Media);
+
+      // both TMDB entries describe the same real series, so both carry its
+      // TVDB ID
+      const plain = new Media();
+      plain.tmdbId = 500;
+      plain.tvdbId = 100;
+      plain.mediaType = MediaType.TV;
+      plain.status = MediaStatus.PROCESSING;
+      plain.seasons = [
+        new Season({ seasonNumber: 1, status: MediaStatus.PROCESSING }),
+      ];
+
+      const aliased = new Media();
+      aliased.tmdbId = 600;
+      aliased.tvdbId = 100;
+      aliased.mediaType = MediaType.TV;
+      aliased.status = MediaStatus.PROCESSING;
+      aliased.seasons = [
+        new Season({
+          seasonNumber: 1,
+          dispatchedSeasonNumber: 2,
+          status: MediaStatus.PROCESSING,
+        }),
+      ];
+
+      await mediaRepository.save([plain, aliased]);
+    }
+
+    it('processes each media row against its own season aliases', async () => {
+      await seedSplitRows();
+      configureSonarr();
+      getTvShowImpl = async ({ tvId }) => fakeTmdbShow(tvId);
+      getSeriesImpl = async () => [
+        fakeSonarrSeries({
+          seasons: [
+            {
+              seasonNumber: 1,
+              monitored: true,
+              statistics: {
+                episodeFileCount: 10,
+                totalEpisodeCount: 10,
+                episodeCount: 10,
+                percentOfEpisodes: 100,
+                sizeOnDisk: 0,
+                previousAiring: undefined,
+              },
+            },
+            {
+              seasonNumber: 2,
+              monitored: false,
+              statistics: {
+                episodeFileCount: 0,
+                totalEpisodeCount: 10,
+                episodeCount: 0,
+                percentOfEpisodes: 0,
+                sizeOnDisk: 0,
+                previousAiring: undefined,
+              },
+            },
+          ],
+        } as Partial<SonarrSeries>),
+      ];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const mediaRepository = getRepository(Media);
+      const plain = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 500 },
+      });
+      const aliased = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 600 },
+      });
+
+      // the unaliased row reads Sonarr season 1, which has every file
+      assert.strictEqual(plain.seasons[0].status, MediaStatus.AVAILABLE);
+      // the aliased row reads Sonarr season 2, which has none
+      assert.notStrictEqual(aliased.seasons[0].status, MediaStatus.AVAILABLE);
+    });
+
+    it('resets every sibling row when the series leaves Sonarr', async () => {
+      await seedSplitRows();
+      configureSonarr();
+      // an unrelated series rather than none, since an empty Sonarr disables
+      // cleanup entirely so a broken server cannot wipe every show
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 999 })];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const mediaRepository = getRepository(Media);
+      const plain = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 500 },
+      });
+      const aliased = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 600 },
+      });
+
+      assert.strictEqual(plain.status, MediaStatus.UNKNOWN);
+      assert.strictEqual(aliased.status, MediaStatus.UNKNOWN);
+    });
+
+    it('frees an abandoned season on one entry while another entry for the series fails to scan', async () => {
+      const requestRepository = getRepository(MediaRequest);
+      const request = await seedShowRequest(
+        2240,
+        790,
+        MediaStatus.PROCESSING,
+        [MediaStatus.PROCESSING, MediaStatus.PROCESSING],
+        [1, 2]
+      );
+      await getRepository(Media).save(
+        new Media({
+          tmdbId: 2241,
+          tvdbId: 790,
+          mediaType: MediaType.TV,
+          status: MediaStatus.UNKNOWN,
+        })
+      );
+
+      configureSonarr();
+      getTvShowImpl = async ({ tvId }) => {
+        if (tvId === 2241) {
+          throw new Error('TMDB unavailable');
+        }
+
+        return twoSeasonTmdbShow(tvId);
+      };
+      getSeriesImpl = async () => [
+        fakeSonarrSeries({
+          tvdbId: 790,
+          seasons: [sonarrSeason(1, true, 0), sonarrSeason(2, false, 0)],
+        }),
+      ];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const updated = await requestRepository.findOneOrFail({
+        where: { id: request.id },
+      });
+
+      assert.strictEqual(updated.status, MediaRequestStatus.APPROVED);
+      assert.deepStrictEqual(await requestSeasons(2240, [1, 2]), [2]);
     });
   });
 });
