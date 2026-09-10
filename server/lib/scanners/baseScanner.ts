@@ -551,6 +551,12 @@ class BaseScanner<T> {
 
         media.status = this.rollUpShowStatus(media, seasons, false);
         media.status4k = this.rollUpShowStatus(media, seasons, true);
+        // rows created before the series had an ID would otherwise never be
+        // found by a later scan, since that lookup is by TVDB ID
+        if (tvdbId && !media.tvdbId) {
+          media.tvdbId = tvdbId;
+        }
+
         await mediaRepository.save(media);
         this.log(`Updating existing title: ${title}`);
 
