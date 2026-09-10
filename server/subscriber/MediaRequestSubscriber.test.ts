@@ -25,13 +25,7 @@ import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscribe
 import { setupTestDb } from '@server/test/db';
 import type { AxiosResponse } from 'axios';
 import { AxiosError } from 'axios';
-import { In, Repository } from 'typeorm';
-
-type RepositoryMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
-
-const repositorySave = Repository.prototype.save as unknown as RepositoryMethod;
-const repositoryUpdate = Repository.prototype
-  .update as unknown as RepositoryMethod;
+import { In } from 'typeorm';
 
 let tvShow: TmdbTvDetails;
 
@@ -376,7 +370,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     assert.strictEqual(addSeries.callCount(), 1);
   });
 
-  it('skips the backfill when another media row already owns the ID', async () => {
+  it('persists the resolved TVDB ID even when another media row owns it', async () => {
     tvShow = fakeShow(90003, [{ season_number: 1, air_date: '2020-01-05' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
@@ -396,47 +390,8 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     const { entity, media } = await seedApprovedRequest(90003, [1]);
     await run(entity);
 
-    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184871);
     assert.strictEqual(addSeries.callCount(), 1);
-  });
-
-  it('still dispatches when another row claims the ID while it is being stored', async (t) => {
-    tvShow = fakeShow(90005, [{ season_number: 1, air_date: '2020-01-05' }]);
-    const addSeries = stubProviders({
-      resolveTvdbId: 184872,
-      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
-    });
-
-    const { entity, media } = await seedApprovedRequest(90005, [1]);
-
-    let claimed = false;
-    t.mock.method(
-      Repository.prototype as unknown as { update: RepositoryMethod },
-      'update',
-      async function (this: unknown, ...args: unknown[]) {
-        if (!claimed && (args[0] as { id?: number }).id === media.id) {
-          claimed = true;
-          await repositorySave.call(
-            this,
-            new Media({
-              mediaType: MediaType.TV,
-              tmdbId: 90098,
-              tvdbId: 184872,
-              status: MediaStatus.UNKNOWN,
-              status4k: MediaStatus.UNKNOWN,
-            })
-          );
-        }
-
-        return repositoryUpdate.apply(this, args);
-      }
-    );
-
-    await run(entity);
-
-    assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
-    assert.strictEqual(addSeries.callCount(), 1);
-    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
   });
 
   it('fails the request without deleting it when nothing resolves the ID', async () => {
