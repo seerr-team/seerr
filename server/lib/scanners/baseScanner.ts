@@ -12,6 +12,7 @@ import SeasonRequest from '@server/entity/SeasonRequest';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import AsyncLock from '@server/utils/asyncLock';
+import { mediaKey, mediaLock } from '@server/utils/requestLock';
 import { randomUUID } from 'crypto';
 
 // Default scan rates (can be overidden)
@@ -48,6 +49,8 @@ interface ProcessOptions {
   title?: string;
   processing?: boolean;
   hasFile?: boolean;
+  // the season rows whose mappings chose which files were counted
+  matchedSeasons?: Season[];
 }
 
 export interface ProcessableSeason {
@@ -103,7 +106,7 @@ class BaseScanner<T> {
     this.updateRate = updateRate ?? UPDATE_RATE;
   }
 
-  private async getExisting(tmdbId: number, mediaType: MediaType) {
+  protected async getExisting(tmdbId: number, mediaType: MediaType) {
     const mediaRepository = getRepository(Media);
 
     const existing = await mediaRepository.findOne({
@@ -319,12 +322,31 @@ class BaseScanner<T> {
       externalServiceSlug,
       is4k = false,
       title = 'Unknown Title',
+      matchedSeasons,
     }: ProcessOptions = {}
   ): Promise<void> {
     const mediaRepository = getRepository(Media);
 
-    await this.asyncLock.dispatch(tmdbId, async () => {
+    // the retry route remaps seasons under this lock
+    await mediaLock.dispatch(mediaKey(MediaType.TV, tmdbId), async () => {
       const media = await this.getExisting(tmdbId, MediaType.TV);
+
+      if (
+        matchedSeasons &&
+        media?.seasons.some(
+          (season) =>
+            (season.dispatchedSeasonNumber ?? null) !==
+            (matchedSeasons.find((s) => s.seasonNumber === season.seasonNumber)
+              ?.dispatchedSeasonNumber ?? null)
+        )
+      ) {
+        this.log(
+          'Season mappings changed while scanning. Skipping until the next scan',
+          'debug',
+          { title }
+        );
+        return;
+      }
 
       const newSeasons: Season[] = [];
 

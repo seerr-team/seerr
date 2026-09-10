@@ -9,6 +9,7 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
+import { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import type {
@@ -330,6 +331,7 @@ class PlexScanner
 
     const seasons = tvShow.seasons;
     const processableSeasons: ProcessableSeason[] = [];
+    const media = await this.getExisting(tvShow.id, MediaType.TV);
 
     const settings = getSettings();
     const filteredSeasons = settings.main.enableSpecialEpisodes
@@ -337,8 +339,11 @@ class PlexScanner
       : seasons.filter((sn) => sn.season_number !== 0);
 
     for (const season of filteredSeasons) {
+      const external =
+        media?.seasons.find((s) => s.seasonNumber === season.season_number)
+          ?.dispatchedSeasonNumber ?? season.season_number;
       const matchedPlexSeason = metadata.Children?.Metadata.find(
-        (md) => Number(md.index) === season.season_number
+        (md) => Number(md.index) === external
       );
 
       if (matchedPlexSeason) {
@@ -384,6 +389,7 @@ class PlexScanner
         mediaAddedAt: new Date(metadata.addedAt * 1000),
         ratingKey: ratingKey,
         title: metadata.title,
+        matchedSeasons: media?.seasons,
       }
     );
   }

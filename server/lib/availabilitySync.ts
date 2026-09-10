@@ -883,7 +883,8 @@ class AvailabilitySync {
 
       const seasonIsAvailable = sonarrSeasons?.find(
         ({ seasonNumber, statistics }) =>
-          season.seasonNumber === seasonNumber &&
+          (season.dispatchedSeasonNumber ?? season.seasonNumber) ===
+            seasonNumber &&
           statistics?.episodeFileCount &&
           statistics?.episodeFileCount > 0
       );
@@ -1167,7 +1168,9 @@ class AvailabilitySync {
       }
 
       const seasonMeta = this.plexSeasonsCache[ratingKey]?.find(
-        (plexSeason) => plexSeason.index === season.seasonNumber
+        (plexSeason) =>
+          plexSeason.index ===
+          (season.dispatchedSeasonNumber ?? season.seasonNumber)
       );
 
       if (!seasonMeta) {
@@ -1330,7 +1333,9 @@ class AvailabilitySync {
     }
 
     const seasonMeta = jellyfinSeasons?.find(
-      (jellyfinSeason) => jellyfinSeason.IndexNumber === season.seasonNumber
+      (jellyfinSeason) =>
+        jellyfinSeason.IndexNumber ===
+        (season.dispatchedSeasonNumber ?? season.seasonNumber)
     );
 
     if (seasonMeta) {
