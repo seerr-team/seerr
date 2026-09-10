@@ -912,6 +912,12 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         // mappings translate into this series' numbering, which TheTVDB's own seasons of it already use
         const applyMappings = listedTvdbId !== tvdbId;
 
+        // the Sonarr scanner finds rows by TVDB ID, so only a request whose
+        // seasons check out may give its row this ID
+        if (media.tvdbId !== tvdbId) {
+          await mediaRepository.update(media.id, { tvdbId });
+        }
+
         // seriesType only controls how Sonarr parses/numbers episodes
         // it is sent in the addSeries payload and must not gate anime routing
         let seriesType: SonarrSeries['seriesType'] =
