@@ -678,7 +678,32 @@ class BaseScanner<T> {
                   : MediaStatus.UNKNOWN,
         });
         newMedia.addPlexRatingKey(ratingKey);
-        await mediaRepository.save(newMedia);
+
+        try {
+          await mediaRepository.save(newMedia);
+        } catch (e) {
+          if (!newMedia.tvdbId) {
+            throw e;
+          }
+
+          // the ownership check above is per-tmdbId, so a concurrent entry for
+          // the same series can claim the ID between checking and saving
+          const owner = await mediaRepository.findOne({
+            where: { tvdbId: newMedia.tvdbId },
+          });
+
+          // an unowned ID means the save failed for another reason
+          if (!owner) {
+            throw e;
+          }
+
+          this.log(
+            `Dropped TVDB ID ${newMedia.tvdbId} for ${title} after a conflict on save`
+          );
+          newMedia.tvdbId = undefined;
+          await mediaRepository.save(newMedia);
+        }
+
         this.log(`Saved ${title}`);
       }
     });
