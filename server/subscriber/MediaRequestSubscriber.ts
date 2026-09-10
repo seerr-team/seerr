@@ -621,13 +621,14 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     tvdbId: number
   ): Promise<boolean> {
     // a season someone mapped by hand needs no year check
+    // zero is a real season, and externalSeasonNumber accepts it too
     const seasonsToCheck = entity.seasons
       .map((season) => season.seasonNumber)
       .filter(
         (seasonNumber) =>
           seasonNumber > 0 &&
-          !media.seasons.find((season) => season.seasonNumber === seasonNumber)
-            ?.dispatchedSeasonNumber
+          media.seasons.find((season) => season.seasonNumber === seasonNumber)
+            ?.dispatchedSeasonNumber == null
       );
 
     // season numbers can only be trusted when they came from the series being sent

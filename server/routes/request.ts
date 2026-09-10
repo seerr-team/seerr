@@ -885,6 +885,24 @@ requestRoutes.post<{
         // aliases must land before the status flip, since saving the request is
         // what triggers dispatch
         if (seasonOverrides?.length) {
+          const requestedSeasons = request.seasons.map(
+            (season) => season.seasonNumber
+          );
+
+          // an alias is stored against the show, so accepting one for a season
+          // outside this request would affect media nobody asked about
+          if (
+            seasonOverrides.some(
+              (override) => !requestedSeasons.includes(override.seasonNumber)
+            )
+          ) {
+            return next({
+              status: 400,
+              message:
+                'Season overrides must refer to seasons in this request.',
+            });
+          }
+
           // a concurrent retry for the same show would otherwise save over these aliases
           await mediaLock.dispatch(
             mediaKey(MediaType.TV, request.media.tmdbId),
