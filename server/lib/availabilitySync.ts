@@ -21,6 +21,7 @@ import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { getHostname } from '@server/utils/getHostname';
+import { mediaKey, mediaLock } from '@server/utils/requestLock';
 
 class AvailabilitySync {
   public running = false;
@@ -531,13 +532,40 @@ class AvailabilitySync {
     } while (mediaPage.length > 0);
   }
 
+  // a save writes the loaded mappings back, so a row remapped since loading waits for the next run
+  private async saveUnlessRemapped(media: Media): Promise<void> {
+    await mediaLock.dispatch(
+      mediaKey(media.mediaType, media.tmdbId),
+      async () => {
+        const stored = await getRepository(Media).findOne({
+          where: { id: media.id },
+        });
+
+        if (
+          stored?.seasons.some(
+            (season) =>
+              (season.dispatchedSeasonNumber ?? null) !==
+              (media.seasons.find((s) => s.seasonNumber === season.seasonNumber)
+                ?.dispatchedSeasonNumber ?? null)
+          )
+        ) {
+          logger.debug(
+            `Season mappings changed while checking show [TMDB ID ${media.tmdbId}]. Skipping until the next run.`,
+            { label: 'AvailabilitySync' }
+          );
+          return;
+        }
+
+        await getRepository(Media).save(media);
+      }
+    );
+  }
+
   private async mediaUpdater(
     media: Media,
     is4k: boolean,
     mediaServerType: MediaServerType
   ): Promise<void> {
-    const mediaRepository = getRepository(Media);
-
     try {
       // Check if an approved request for this version is still in flight
       // to see if we need to keep the external metadata
@@ -607,7 +635,7 @@ class AvailabilitySync {
         { label: 'AvailabilitySync' }
       );
 
-      await mediaRepository.save(media);
+      await this.saveUnlessRemapped(media);
     } catch (ex) {
       logger.debug(
         `Failure updating the ${is4k ? '4K' : 'non-4K'} ${
@@ -627,8 +655,6 @@ class AvailabilitySync {
     is4k: boolean,
     mediaServerType: MediaServerType
   ): Promise<void> {
-    const mediaRepository = getRepository(Media);
-
     // Filter out only the values that are false
     // (media that should be deleted)
     const seasonsPendingRemoval = new Map(
@@ -676,7 +702,7 @@ class AvailabilitySync {
       }
 
       media.lastSeasonChange = new Date();
-      await mediaRepository.save(media);
+      await this.saveUnlessRemapped(media);
     } catch (ex) {
       logger.debug(
         `Failure updating the ${
@@ -883,7 +909,8 @@ class AvailabilitySync {
 
       const seasonIsAvailable = sonarrSeasons?.find(
         ({ seasonNumber, statistics }) =>
-          season.seasonNumber === seasonNumber &&
+          (season.dispatchedSeasonNumber ?? season.seasonNumber) ===
+            seasonNumber &&
           statistics?.episodeFileCount &&
           statistics?.episodeFileCount > 0
       );
@@ -911,7 +938,7 @@ class AvailabilitySync {
     }
 
     media.plexRatingKeys = keys.filter((stored) => stored !== ratingKey);
-    await getRepository(Media).save(media);
+    await this.saveUnlessRemapped(media);
   }
 
   private mediaHasAvailableTier(media: Media, is4k: boolean): boolean {
@@ -1167,7 +1194,9 @@ class AvailabilitySync {
       }
 
       const seasonMeta = this.plexSeasonsCache[ratingKey]?.find(
-        (plexSeason) => plexSeason.index === season.seasonNumber
+        (plexSeason) =>
+          plexSeason.index ===
+          (season.dispatchedSeasonNumber ?? season.seasonNumber)
       );
 
       if (!seasonMeta) {
@@ -1330,7 +1359,9 @@ class AvailabilitySync {
     }
 
     const seasonMeta = jellyfinSeasons?.find(
-      (jellyfinSeason) => jellyfinSeason.IndexNumber === season.seasonNumber
+      (jellyfinSeason) =>
+        jellyfinSeason.IndexNumber ===
+        (season.dispatchedSeasonNumber ?? season.seasonNumber)
     );
 
     if (seasonMeta) {

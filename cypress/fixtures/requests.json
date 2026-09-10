@@ -34,7 +34,8 @@
         "externalServiceSlug": null,
         "externalServiceSlug4k": null,
         "ratingKey": null,
-        "ratingKey4k": null
+        "ratingKey4k": null,
+        "seasons": []
       },
       "seasons": [],
       "modifiedBy": null,
@@ -86,7 +87,8 @@
         "externalServiceSlug": null,
         "externalServiceSlug4k": null,
         "ratingKey": null,
-        "ratingKey4k": null
+        "ratingKey4k": null,
+        "seasons": []
       },
       "seasons": [],
       "modifiedBy": null,
@@ -138,7 +140,8 @@
         "externalServiceSlug": null,
         "externalServiceSlug4k": null,
         "ratingKey": null,
-        "ratingKey4k": null
+        "ratingKey4k": null,
+        "seasons": []
       },
       "seasons": [
         {

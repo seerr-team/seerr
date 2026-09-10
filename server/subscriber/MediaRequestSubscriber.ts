@@ -619,14 +619,20 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     listedTvdbId: number | null,
     tvdbId: number
   ): Promise<boolean> {
-    const regularSeasons = entity.seasons
+    // a season mapped by hand, even to 0, needs no year check
+    const seasonsToCheck = entity.seasons
       .filter((season) => season.status !== MediaRequestStatus.COMPLETED)
       .map((season) => season.seasonNumber)
-      .filter((seasonNumber) => seasonNumber > 0);
+      .filter(
+        (seasonNumber) =>
+          seasonNumber > 0 &&
+          media.seasons.find((season) => season.seasonNumber === seasonNumber)
+            ?.dispatchedSeasonNumber == null
+      );
 
     // season numbers can only be trusted when they came from the series being sent
     if (
-      regularSeasons.length === 0 ||
+      seasonsToCheck.length === 0 ||
       tvdbId === series.external_ids.tvdb_id ||
       tvdbId === listedTvdbId
     ) {
@@ -662,7 +668,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       return false;
     }
 
-    const unmatchedSeasons = regularSeasons.filter((seasonNumber) => {
+    const unmatchedSeasons = seasonsToCheck.filter((seasonNumber) => {
       const airDate = listedSeasons.find(
         (season) => season.seasonNumber === seasonNumber
       )?.firstAired;
@@ -833,14 +839,14 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
         tmdbLoaded = true;
 
-        let tvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
+        let tvdbId =
+          entity.overrideTvdbId ?? series.external_ids.tvdb_id ?? media.tvdbId;
         let foundTvdbId: number | undefined;
 
         if (!tvdbId) {
           // TheTVDB being unavailable must not skip the Sonarr fallback
           const tvdb = await Tvdb.getInstance().catch(() => null);
           foundTvdbId =
-            entity.overrideTvdbId ??
             (await tvdb?.resolveTvdbId(media.tmdbId)) ??
             (await sonarr.getSeriesByTmdbId(media.tmdbId))?.tvdbId;
           tvdbId = foundTvdbId;
@@ -894,6 +900,10 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           ))
         ) {
           return false;
+        }
+
+        if (entity.overrideTvdbId && !media.tvdbId) {
+          await this.storeFoundTvdbId(manager, media.id, entity.overrideTvdbId);
         }
 
         if (foundTvdbId) {
@@ -1050,7 +1060,12 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           tvdbid: tvdbId,
           seasons: entity.seasons
             .filter((season) => season.status !== MediaRequestStatus.COMPLETED)
-            .map((season) => season.seasonNumber),
+            .map(
+              (season) =>
+                media.seasons.find(
+                  (s) => s.seasonNumber === season.seasonNumber
+                )?.dispatchedSeasonNumber ?? season.seasonNumber
+            ),
           seasonFolder: sonarrSettings.enableSeasonFolders,
           seriesType,
           tags,
