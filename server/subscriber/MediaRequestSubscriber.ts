@@ -28,6 +28,7 @@ import notificationManager, { Notification } from '@server/lib/notifications';
 import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { withNestedTransaction } from '@server/utils/nestedTransaction';
+import { externalSeasonNumber } from '@server/utils/seasonHelpers';
 import { isAxiosError } from 'axios';
 import { isEqual, truncate } from 'lodash';
 import type {
@@ -672,12 +673,18 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     isAnime: boolean,
     tvdbId: number
   ): Promise<boolean> {
-    const regularSeasons = entity.seasons
+    // a season someone mapped by hand needs no year check
+    const seasonsToCheck = entity.seasons
       .map((season) => season.seasonNumber)
-      .filter((seasonNumber) => seasonNumber > 0);
+      .filter(
+        (seasonNumber) =>
+          seasonNumber > 0 &&
+          !media.seasons.find((season) => season.seasonNumber === seasonNumber)
+            ?.dispatchedSeasonNumber
+      );
 
     if (
-      regularSeasons.length === 0 ||
+      seasonsToCheck.length === 0 ||
       (await this.usesSeriesNumbering(series, isAnime, tvdbId))
     ) {
       return true;
@@ -706,7 +713,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       return false;
     }
 
-    const unmatchedSeasons = regularSeasons.filter(
+    const unmatchedSeasons = seasonsToCheck.filter(
       (seasonNumber) =>
         !this.seasonsMatch(
           series.seasons.find(
@@ -869,7 +876,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         });
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
 
-        let resolvedTvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
+        let resolvedTvdbId =
+          entity.overrideTvdbId ?? series.external_ids.tvdb_id ?? media.tvdbId;
         let foundTvdbId: number | undefined;
 
         if (!resolvedTvdbId) {
@@ -1082,7 +1090,13 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           rootFolderPath: rootFolder,
           title: series.name,
           tvdbid: tvdbId,
-          seasons: entity.seasons.map((season) => season.seasonNumber),
+          seasons: entity.seasons.map((season) =>
+            externalSeasonNumber(
+              media.seasons.find(
+                (s) => s.seasonNumber === season.seasonNumber
+              ) ?? season
+            )
+          ),
           seasonFolder: sonarrSettings.enableSeasonFolders,
           seriesType,
           tags,

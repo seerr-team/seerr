@@ -1122,6 +1122,54 @@ describe('POST /request/:requestId/retry', () => {
     const persisted = await repo.findOneOrFail({ where: { id: failed.id } });
     assert.strictEqual(persisted.status, MediaRequestStatus.APPROVED);
   });
+
+  it('keeps one alias row when two retries map the same season at once', async (t) => {
+    const standard = await seedPendingTvRequest(MediaRequestStatus.FAILED);
+    const fourK = await getRepository(MediaRequest).save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.FAILED,
+        media: standard.media,
+        requestedBy: standard.requestedBy,
+        is4k: true,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 1,
+            status: MediaRequestStatus.FAILED,
+          }),
+        ],
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    t.mock.method(
+      MediaRequestSubscriber.prototype,
+      'sendToSonarr',
+      async () => false
+    );
+
+    const seasonOverrides = [{ seasonNumber: 1, dispatchedSeasonNumber: 11 }];
+    const results = await Promise.all([
+      admin.post(`/request/${standard.id}/retry`).send({ seasonOverrides }),
+      admin.post(`/request/${fourK.id}/retry`).send({ seasonOverrides }),
+    ]);
+
+    assert.deepStrictEqual(
+      results.map((r) => r.status),
+      [200, 200]
+    );
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { id: standard.media.id },
+    });
+    assert.deepStrictEqual(
+      media.seasons.map((season) => [
+        season.seasonNumber,
+        season.dispatchedSeasonNumber,
+      ]),
+      [[1, 11]]
+    );
+  });
 });
 
 describe('POST /request/:requestId/:status, unresolved *arr server', () => {

@@ -12,6 +12,7 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
+import { MediaType } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
@@ -281,6 +282,7 @@ class JellyfinScanner
       if (tvShow) {
         const seasons = tvShow.seasons;
         const jellyfinSeasons = await this.jfClient.getSeasons(Id);
+        const media = await this.getExisting(tvShow.id, MediaType.TV);
 
         const processableSeasons: ProcessableSeason[] = [];
 
@@ -290,6 +292,9 @@ class JellyfinScanner
           : seasons.filter((sn) => sn.season_number !== 0);
 
         for (const season of filteredSeasons) {
+          const external =
+            media?.seasons.find((s) => s.seasonNumber === season.season_number)
+              ?.dispatchedSeasonNumber ?? season.season_number;
           const matchedJellyfinSeason = jellyfinSeasons.find((md) => {
             if (tvdbSeasonFromAnidb) {
               // In AniDB we don't have the concept of seasons,
@@ -301,7 +306,7 @@ class JellyfinScanner
                 md.IndexNumber === 1
               );
             } else {
-              return Number(md.IndexNumber) === season.season_number;
+              return Number(md.IndexNumber) === external;
             }
           });
 
