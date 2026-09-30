@@ -57,7 +57,7 @@ const messages = defineMessages('components.RequestModal', {
 interface RequestModalProps extends React.HTMLAttributes<HTMLDivElement> {
   tmdbId: number;
   onCancel?: () => void;
-  onComplete?: (newStatus: MediaStatus) => void;
+  onComplete?: (newStatus: MediaStatus, requestedByUser?: boolean) => void;
   onUpdating?: (isUpdating: boolean) => void;
   is4k?: boolean;
   editRequest?: NonFunctionProperties<MediaRequest>;
@@ -225,7 +225,10 @@ const TvRequestModal = ({
 
       if (response.data && 'media' in response.data) {
         if (onComplete) {
-          onComplete(response.data.media.status);
+          onComplete(
+            response.data.media.status,
+            !requestOverrides?.user || requestOverrides.user.id === user?.id
+          );
         }
         addToast(
           <span>
