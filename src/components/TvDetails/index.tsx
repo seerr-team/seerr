@@ -924,6 +924,36 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                     (r.status === MediaRequestStatus.APPROVED ||
                       r.status === MediaRequestStatus.COMPLETED)
                 );
+                const seasonPendingByUser = (
+                  data.mediaInfo?.requests ?? []
+                ).some(
+                  (r) =>
+                    r.requestedBy.id === user?.id &&
+                    !r.is4k &&
+                    r.status === MediaRequestStatus.PENDING &&
+                    !!r.seasons.find(
+                      (s) => s.seasonNumber === season.seasonNumber
+                    )
+                );
+                const seasonPendingByUser4k = (
+                  data.mediaInfo?.requests ?? []
+                ).some(
+                  (r) =>
+                    r.requestedBy.id === user?.id &&
+                    r.is4k &&
+                    r.status === MediaRequestStatus.PENDING &&
+                    !!r.seasons.find(
+                      (s) => s.seasonNumber === season.seasonNumber
+                    )
+                );
+                const hideSeasonPending =
+                  !seasonPendingByUser &&
+                  !seasonRequestedByUser &&
+                  settings.currentSettings.otherUserAvailability === 'hide';
+                const hideSeasonPending4k =
+                  !seasonPendingByUser4k &&
+                  !seasonRequestedByUser4k &&
+                  settings.currentSettings.otherUserAvailability === 'hide';
                 const showSeasonPurple =
                   seasonRequestedByUser === false &&
                   settings.currentSettings.otherUserAvailability ===
@@ -999,18 +1029,21 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             )}
                           {((!mSeason &&
                             request?.status === MediaRequestStatus.PENDING) ||
-                            mSeason?.status === MediaStatus.PENDING) && (
-                            <>
-                              <div className="hidden md:flex">
-                                <Badge badgeType="warning">
-                                  {intl.formatMessage(globalMessages.pending)}
-                                </Badge>
-                              </div>
-                              <div className="flex md:hidden">
-                                <StatusBadgeMini status={MediaStatus.PENDING} />
-                              </div>
-                            </>
-                          )}
+                            mSeason?.status === MediaStatus.PENDING) &&
+                            !hideSeasonPending && (
+                              <>
+                                <div className="hidden md:flex">
+                                  <Badge badgeType="warning">
+                                    {intl.formatMessage(globalMessages.pending)}
+                                  </Badge>
+                                </div>
+                                <div className="flex md:hidden">
+                                  <StatusBadgeMini
+                                    status={MediaStatus.PENDING}
+                                  />
+                                </div>
+                              </>
+                            )}
                           {mSeason?.status ===
                             MediaStatus.PARTIALLY_AVAILABLE &&
                             !hideSeasonAvailability && (
@@ -1115,7 +1148,8 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                           {((!mSeason4k &&
                             request4k?.status === MediaRequestStatus.PENDING) ||
                             mSeason?.status4k === MediaStatus.PENDING) &&
-                            show4k && (
+                            show4k &&
+                            !hideSeasonPending4k && (
                               <>
                                 <div className="hidden md:flex">
                                   <Badge badgeType="warning">
