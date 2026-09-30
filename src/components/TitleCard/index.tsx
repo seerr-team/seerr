@@ -102,7 +102,9 @@ const TitleCard = ({
   const requestComplete = useCallback(
     (newStatus: MediaStatus, requestedByUserResult = true) => {
       setCurrentStatus(newStatus);
-      setCurrentRequestedByUser(requestedByUserResult);
+      // Keep existing ownership: a new request for someone else must not
+      // revoke a qualifying request the viewer already has.
+      setCurrentRequestedByUser((prev) => !!prev || requestedByUserResult);
       setShowRequestModal(false);
     },
     []
