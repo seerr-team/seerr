@@ -6,6 +6,7 @@ import { compileIgnoredPathPattern } from '@server/utils/ignoredPathPatterns';
 import {
   getUnignoredJellyfinMediaSources,
   getUnignoredPlexMedia,
+  hasIgnoredPathPatterns,
   isPathIgnored,
 } from '@server/utils/mediaFilter';
 
@@ -96,6 +97,38 @@ describe('mediaFilter', () => {
       assert.deepEqual(getUnignoredJellyfinMediaSources(jellyfinSources), [
         jellyfinSources[0],
       ]);
+    } finally {
+      settings.main.ignoredPathPatterns = originalPatterns;
+    }
+  });
+
+  it('treats patterns that all fail to compile as no patterns', () => {
+    const settings = getSettings();
+    const originalPatterns = [...(settings.main.ignoredPathPatterns ?? [])];
+
+    try {
+      settings.main.ignoredPathPatterns = ['(', '(a+)+$'];
+      assert.equal(hasIgnoredPathPatterns(), false);
+
+      settings.main.ignoredPathPatterns = ['(', 'placeholders/'];
+      assert.equal(hasIgnoredPathPatterns(), true);
+    } finally {
+      settings.main.ignoredPathPatterns = originalPatterns;
+    }
+  });
+
+  it('ignores a hand-edited ignoredPathPatterns that is not a list', () => {
+    const settings = getSettings();
+    const originalPatterns = [...(settings.main.ignoredPathPatterns ?? [])];
+
+    try {
+      settings.main.ignoredPathPatterns =
+        'placeholders/' as unknown as string[];
+      assert.equal(hasIgnoredPathPatterns(), false);
+      assert.equal(isPathIgnored(['/tv/placeholders/a.mkv']), false);
+
+      settings.main.ignoredPathPatterns = { a: 1 } as unknown as string[];
+      assert.equal(isPathIgnored(['/tv/placeholders/a.mkv']), false);
     } finally {
       settings.main.ignoredPathPatterns = originalPatterns;
     }

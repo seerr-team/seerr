@@ -50,8 +50,17 @@ export function getPlexFilePaths(
     .filter((fp): fp is string => !!fp);
 }
 
+// settings.json can be edited by hand, so don't trust its shape
+function getPatterns(): string[] {
+  const patterns = getSettings().main.ignoredPathPatterns;
+  return Array.isArray(patterns)
+    ? patterns.filter((p): p is string => typeof p === 'string')
+    : [];
+}
+
+// Patterns that fail to compile filter nothing, so they don't count
 export function hasIgnoredPathPatterns(): boolean {
-  return (getSettings().main.ignoredPathPatterns ?? []).length > 0;
+  return getCompiledRegexes(getPatterns()).size > 0;
 }
 
 export function getUnignoredJellyfinMediaSources<T extends { Path: string }>(
@@ -79,7 +88,7 @@ export function getUnignoredPlexMedia<T extends { Part?: { file: string }[] }>(
 }
 
 export function isPathIgnored(filePaths: string[]): boolean {
-  const patterns = getSettings().main.ignoredPathPatterns ?? [];
+  const patterns = getPatterns();
   if (patterns.length === 0 || filePaths.length === 0) return false;
 
   const normalized = filePaths.map((p) => p.replace(/\\/g, '/'));
