@@ -93,7 +93,6 @@
     "react-use-clipboard": "1.0.9",
     "reflect-metadata": "^0.2.2",
     "semver": "7.7.4",
-    "sharp": "^0.35.5",
     "sqlite3": "^6.0.1",
     "swagger-ui-express": "5.0.1",
     "swr": "2.4.1",
@@ -205,8 +204,10 @@
       "@swc/core",
       "bcrypt",
       "cypress",
-      "sharp",
       "sqlite3"
+    ],
+    "ignoredOptionalDependencies": [
+      "sharp"
     ],
     "overrides": {
       "@types/express-session": "1.18.2",
