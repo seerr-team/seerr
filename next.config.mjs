@@ -7,12 +7,7 @@ const nextConfig = {
     unsafeDoNotUseDemo: process.env.UNSAFE_DO_NOT_USE_DEMO,
   },
   images: {
-    remotePatterns: [
-      { hostname: 'gravatar.com' },
-      { hostname: 'image.tmdb.org' },
-      { hostname: 'artworks.thetvdb.com' },
-      { hostname: 'plex.tv' },
-    ],
+    unoptimized: true,
   },
   transpilePackages: ['country-flag-icons'],
   turbopack: {
