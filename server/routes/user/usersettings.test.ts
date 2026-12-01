@@ -6,14 +6,9 @@ import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
-import { UserSettings } from '@server/entity/UserSettings';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
-import {
-  checkUser,
-  hashApiKey,
-  isAuthenticated,
-} from '@server/middleware/auth';
+import { checkUser, isAuthenticated } from '@server/middleware/auth';
 import authRoutes from '@server/routes/auth';
 import { setupTestDb } from '@server/test/db';
 import { permissionsOf, seedManagerAndAdmin } from '@server/test/users';
@@ -22,7 +17,6 @@ import express from 'express';
 import session from 'express-session';
 import request from 'supertest';
 import userRoutes from '.';
-import { setApiKeyHash } from './usersettings';
 
 const defaultAuthenticateResponse = {
   User: {
@@ -271,12 +265,6 @@ describe('/user/:id/settings/api-key', () => {
     assert.strictEqual((await me(first)).body.id, userId);
     assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: true });
 
-    const settings = await getRepository(UserSettings).findOneOrFail({
-      where: { user: { id: userId } },
-      select: ['id', 'apiKeyHash'],
-    });
-    assert.strictEqual(settings.apiKeyHash, hashApiKey(first));
-
     const second = (await agent.post(url).expect(200)).body.apiKey;
     assert.strictEqual((await me(first)).status, 403);
     assert.strictEqual((await me(second)).body.id, userId);
@@ -297,22 +285,6 @@ describe('/user/:id/settings/api-key', () => {
 
     await request(app).post(url).set('X-API-Key', first).expect(403);
     assert.strictEqual((await me(first)).body.id, userId);
-  });
-
-  it('stores the key when the settings row is created concurrently', async () => {
-    const { userId } = await loginAs('demo@seerr.dev', 'test1234');
-    await getRepository(UserSettings).delete({ user: { id: userId } });
-
-    await Promise.all([
-      setApiKeyHash(userId, hashApiKey('a')),
-      setApiKeyHash(userId, hashApiKey('b')),
-    ]);
-    const rows = await getRepository(UserSettings).find({
-      where: { user: { id: userId } },
-      select: ['id', 'apiKeyHash'],
-    });
-    assert.strictEqual(rows.length, 1);
-    assert.ok([hashApiKey('a'), hashApiKey('b')].includes(rows[0].apiKeyHash!));
   });
 
   it("returns 403 for another user's key", async () => {

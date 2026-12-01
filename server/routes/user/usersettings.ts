@@ -171,7 +171,7 @@ userSettingsRoutes.post<
 
 // Writes only the key column, never the User row, so a stale req.user can't
 // write its permissions back.
-export const setApiKeyHash = (userId: number, apiKeyHash: string | null) =>
+const setApiKeyHash = (userId: number, apiKeyHash: string | null) =>
   getRepository(UserSettings).upsert({ user: { id: userId }, apiKeyHash }, [
     'user',
   ]);
