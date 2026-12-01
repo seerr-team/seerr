@@ -170,29 +170,11 @@ userSettingsRoutes.post<
 });
 
 // Writes only the key column, never the User row, so a stale req.user can't
-// write its permissions back. With expectedHash the write only lands while
-// that key is still the stored one.
-export const setApiKeyHash = async (
-  userId: number,
-  apiKeyHash: string | null,
-  expectedHash?: string
-): Promise<boolean> => {
-  const repository = getRepository(UserSettings);
-  if (!expectedHash) {
-    await repository.upsert({ user: { id: userId }, apiKeyHash }, ['user']);
-    return true;
-  }
-  const { affected } = await repository
-    .createQueryBuilder()
-    .update(UserSettings)
-    .set({ apiKeyHash })
-    .where('"userId" = :userId AND "apiKeyHash" = :expectedHash', {
-      userId,
-      expectedHash,
-    })
-    .execute();
-  return !!affected;
-};
+// write its permissions back.
+export const setApiKeyHash = (userId: number, apiKeyHash: string | null) =>
+  getRepository(UserSettings).upsert({ user: { id: userId }, apiKeyHash }, [
+    'user',
+  ]);
 
 userSettingsRoutes.get<{ id: string }, { hasApiKey: boolean }>(
   '/api-key',
@@ -216,23 +198,18 @@ userSettingsRoutes.post<{ id: string }, { apiKey: string }>(
   '/api-key',
   isOwnProfile(),
   async (req, res, next) => {
-    const apiKey = randomBytes(32).toString('base64url');
-    // A request signed with a personal key may only rotate that same key, so a
-    // revoke that lands first can't be undone by it.
+    // Keys are created from a logged-in session only, so a leaked key can't
+    // mint its own replacement.
     const requestKey = req.header('X-API-Key');
-    const expectedHash =
-      requestKey && requestKey !== getSettings().main.apiKey
-        ? hashApiKey(requestKey)
-        : undefined;
+    if (requestKey && requestKey !== getSettings().main.apiKey) {
+      return next({
+        status: 403,
+        message: 'Personal API keys cannot create API keys.',
+      });
+    }
+    const apiKey = randomBytes(32).toString('base64url');
     try {
-      const saved = await setApiKeyHash(
-        Number(req.params.id),
-        hashApiKey(apiKey),
-        expectedHash
-      );
-      if (!saved) {
-        return next({ status: 401, message: 'API key is no longer valid.' });
-      }
+      await setApiKeyHash(Number(req.params.id), hashApiKey(apiKey));
       return res.status(200).json({ apiKey });
     } catch (e) {
       next({ status: 500, message: e.message });

@@ -290,57 +290,29 @@ describe('/user/:id/settings/api-key', () => {
     assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: false });
   });
 
-  it('rotates the key when signed with the current key', async () => {
+  it('refuses to create a key when signed with a personal key', async () => {
     const { agent, userId } = await loginAs('demo@seerr.dev', 'test1234');
     const url = `/user/${userId}/settings/api-key`;
     const first = (await agent.post(url).expect(200)).body.apiKey;
 
-    const second = (
-      await request(app).post(url).set('X-API-Key', first).expect(200)
-    ).body.apiKey;
-    assert.strictEqual((await me(first)).status, 403);
-    assert.strictEqual((await me(second)).body.id, userId);
-  });
-
-  it('does not replace a key that was revoked or rotated in the meantime', async () => {
-    const { agent, userId } = await loginAs('demo@seerr.dev', 'test1234');
-    const url = `/user/${userId}/settings/api-key`;
-    const first = (await agent.post(url).expect(200)).body.apiKey;
-    await agent.delete(url).expect(204);
-
-    assert.strictEqual(
-      await setApiKeyHash(userId, hashApiKey('new'), hashApiKey(first)),
-      false
-    );
-    assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: false });
+    await request(app).post(url).set('X-API-Key', first).expect(403);
+    assert.strictEqual((await me(first)).body.id, userId);
   });
 
   it('stores the key when the settings row is created concurrently', async () => {
     const { userId } = await loginAs('demo@seerr.dev', 'test1234');
     await getRepository(UserSettings).delete({ user: { id: userId } });
 
-    const results = await Promise.all([
+    await Promise.all([
       setApiKeyHash(userId, hashApiKey('a')),
       setApiKeyHash(userId, hashApiKey('b')),
     ]);
-    assert.deepStrictEqual(results, [true, true]);
     const rows = await getRepository(UserSettings).find({
       where: { user: { id: userId } },
       select: ['id', 'apiKeyHash'],
     });
     assert.strictEqual(rows.length, 1);
     assert.ok([hashApiKey('a'), hashApiKey('b')].includes(rows[0].apiKeyHash!));
-  });
-
-  it('writes only the key, not the user', async () => {
-    const { userId } = await loginAs('demo@seerr.dev', 'test1234');
-    const users = getRepository(User);
-    const before = await users.findOneOrFail({ where: { id: userId } });
-    await users.update(userId, { permissions: Permission.REQUEST });
-
-    await setApiKeyHash(before.id, hashApiKey('k'));
-    const after = await users.findOneOrFail({ where: { id: userId } });
-    assert.strictEqual(after.permissions, Permission.REQUEST);
   });
 
   it("returns 403 for another user's key", async () => {

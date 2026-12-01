@@ -5244,8 +5244,8 @@ paths:
                 properties:
                   apiKey:
                     type: string
-        '401':
-          description: The personal API key used for the request was revoked or replaced
+        '403':
+          description: The request was authenticated with a personal API key
         '500':
           description: Something went wrong
     delete:
