@@ -247,13 +247,13 @@ router.post<
         const transactionalRepo =
           transactionalEntityManager.getRepository(UserPushSubscription);
 
-        // Check for existing subscription by auth or endpoint within transaction
+        // Check for existing subscription by endpoint within transaction
         const existingSubscription = await transactionalRepo.findOne({
           relations: { user: true },
-          where: [
-            { auth: req.body.auth, user: { id: req.user?.id } },
-            { endpoint: req.body.endpoint, user: { id: req.user?.id } },
-          ],
+          where: {
+            endpoint: req.body.endpoint,
+            user: { id: req.user?.id },
+          },
         });
 
         if (existingSubscription) {
@@ -282,17 +282,15 @@ router.post<
           return;
         }
 
-        // Clean up old subscriptions from the same device (userAgent) for this user
-        // iOS can silently refresh endpoints, leaving stale subscriptions in the database
-        // Only clean up if we're creating a new subscription (not updating an existing one)
-        if (req.body.userAgent) {
+        // Clean up only true endpoint rotations. Same push-service subscription
+        // (matched by `auth`) but with a stale endpoint. Matching on `auth`
+        // avoids deleting sibling devices that only share a user agent.
+        if (req.body.auth) {
           const staleSubscriptions = await transactionalRepo.find({
             relations: { user: true },
             where: {
-              userAgent: req.body.userAgent,
               user: { id: req.user?.id },
-              // Only remove subscriptions with different endpoints (stale ones)
-              // Keep subscriptions that might be from different browsers/tabs
+              auth: req.body.auth,
               endpoint: Not(req.body.endpoint),
             },
           });
@@ -389,6 +387,13 @@ router.delete<{ id: string; endpoint: string }>(
       // (rare scenario where user push sub does not exist)
       if (!userPushSub) {
         return res.status(204).send();
+      }
+
+      if (!canModifyUser(userPushSub.user, req.user)) {
+        return next({
+          status: 403,
+          message: "You do not have permission to modify this user's settings.",
+        });
       }
 
       await userPushSubRepository.remove(userPushSub);
@@ -524,10 +529,7 @@ export const validateBulkParentalControlFields = (body: {
   ) {
     return `Invalid movie rating: ${body.maxMovieRating}`;
   }
-  if (
-    body.maxTvRating &&
-    !TV_RATINGS.includes(body.maxTvRating as TvRating)
-  ) {
+  if (body.maxTvRating && !TV_RATINGS.includes(body.maxTvRating as TvRating)) {
     return `Invalid TV rating: ${body.maxTvRating}`;
   }
   if (
@@ -538,6 +540,12 @@ export const validateBulkParentalControlFields = (body: {
   }
   return null;
 };
+
+// Only the owner can modify another admin's account
+export const canModifyUser = (user: User, requester?: User): boolean =>
+  !user.hasPermission(Permission.ADMIN) ||
+  requester?.id === 1 ||
+  requester?.id === user.id;
 
 router.put<
   Record<string, never>,
@@ -567,13 +575,16 @@ router.put<
 
     const userRepository = getRepository(User);
 
-    const users: User[] = await userRepository.find({
+    const requestedUsers = await userRepository.find({
       where: {
         id: In(
           isOwner ? req.body.ids : req.body.ids.filter((id) => Number(id) !== 1)
         ),
       },
     });
+    const users = requestedUsers.filter(
+      (user) => user.id !== req.user?.id && canModifyUser(user, req.user)
+    );
 
     // Only write parental-control fields that were explicitly provided.
     const hasParentalControlFields =
@@ -629,6 +640,18 @@ router.put<{ id: string }>(
 
       // Only let the owner user modify themselves
       if (user.id === 1 && req.user?.id !== 1) {
+        return next({
+          status: 403,
+          message: 'You do not have permission to modify this user',
+        });
+      }
+
+      if (
+        !canModifyUser(user, req.user) ||
+        (req.user?.id === user.id &&
+          req.body.permissions !== undefined &&
+          req.body.permissions !== user.permissions)
+      ) {
         return next({
           status: 403,
           message: 'You do not have permission to modify this user',

@@ -12,6 +12,7 @@ import type { User } from '@server/entity/User';
 import { Watchlist } from '@server/entity/Watchlist';
 import type { DownloadingItem } from '@server/lib/downloadtracker';
 import downloadTracker from '@server/lib/downloadtracker';
+import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { DbAwareColumn, resolveDbType } from '@server/utils/DbColumnHelper';
@@ -211,6 +212,27 @@ class Media {
   @Column({ nullable: true, type: 'varchar' })
   public ratingKey4k?: string | null;
 
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: {
+      from: (value: string | null): string[] | null => {
+        if (value == null) {
+          return null;
+        }
+        try {
+          const parsed = JSON.parse(value);
+          return Array.isArray(parsed) ? parsed : null;
+        } catch {
+          return null;
+        }
+      },
+      to: (value: string[] | null): string | null =>
+        value == null ? null : JSON.stringify(value),
+    },
+  })
+  public plexRatingKeys?: string[] | null;
+
   @Column({ nullable: true, type: 'varchar' })
   public jellyfinMediaId?: string | null;
 
@@ -236,6 +258,36 @@ class Media {
     Object.assign(this, init);
   }
 
+  public addPlexRatingKey(ratingKey?: string | null): boolean {
+    if (!ratingKey) {
+      return false;
+    }
+
+    const keys = this.getPlexRatingKeys();
+    if (keys.includes(ratingKey)) {
+      if (this.plexRatingKeys != null) {
+        return false;
+      }
+      this.plexRatingKeys = keys;
+      return true;
+    }
+
+    this.plexRatingKeys = [...keys, ratingKey];
+    return true;
+  }
+
+  public getPlexRatingKeys(): string[] {
+    if (this.plexRatingKeys) {
+      return this.plexRatingKeys;
+    }
+
+    return [
+      ...new Set(
+        [this.ratingKey, this.ratingKey4k].filter((key): key is string => !!key)
+      ),
+    ];
+  }
+
   public resetServiceData(is4k?: boolean): void {
     if (is4k === undefined || !is4k) {
       this.serviceId = null;
@@ -250,6 +302,9 @@ class Media {
       this.externalServiceSlug4k = null;
       this.ratingKey4k = null;
       this.jellyfinMediaId4k = null;
+    }
+    if (is4k === undefined) {
+      this.plexRatingKeys = null;
     }
   }
 
@@ -424,6 +479,38 @@ class Media {
         );
       }
     }
+  }
+
+  public filter(user?: User): Media {
+    const canViewIssues =
+      user?.hasPermission(
+        [
+          Permission.MANAGE_ISSUES,
+          Permission.VIEW_ISSUES,
+          Permission.CREATE_ISSUES,
+        ],
+        { type: 'or' }
+      ) ?? false;
+
+    return {
+      ...this,
+      requests: (this.requests ?? []).map((request) => ({
+        ...request,
+        requestedBy: request.requestedBy?.filter(),
+        modifiedBy: request.modifiedBy?.filter(),
+      })),
+      // the detail pages call issues.filter() without a null check
+      issues: canViewIssues
+        ? (this.issues ?? []).map(
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            ({ comments, problemSeason, problemEpisode, ...issue }) => ({
+              ...issue,
+              createdBy: issue.createdBy?.filter(),
+              modifiedBy: issue.modifiedBy?.filter(),
+            })
+          )
+        : [],
+    } as Media;
   }
 }
 
