@@ -178,31 +178,20 @@ export const setApiKeyHash = async (
   expectedHash?: string
 ): Promise<boolean> => {
   const repository = getRepository(UserSettings);
-  const update = () => {
-    const query = repository
-      .createQueryBuilder()
-      .update(UserSettings)
-      .set({ apiKeyHash })
-      .where('"userId" = :userId', { userId });
-    if (expectedHash) {
-      query.andWhere('"apiKeyHash" = :expectedHash', { expectedHash });
-    }
-    return query.execute();
-  };
-  const { affected } = await update();
-  if (affected || expectedHash) {
-    return !!affected;
+  if (!expectedHash) {
+    await repository.upsert({ user: { id: userId }, apiKeyHash }, ['user']);
+    return true;
   }
-  // No settings row yet. userId is unique, so if a concurrent request
-  // created it first the insert fails and we write over that row instead.
-  try {
-    await repository.insert({ user: { id: userId }, apiKeyHash });
-  } catch (e) {
-    if (!(await update()).affected) {
-      throw e;
-    }
-  }
-  return true;
+  const { affected } = await repository
+    .createQueryBuilder()
+    .update(UserSettings)
+    .set({ apiKeyHash })
+    .where('"userId" = :userId AND "apiKeyHash" = :expectedHash', {
+      userId,
+      expectedHash,
+    })
+    .execute();
+  return !!affected;
 };
 
 userSettingsRoutes.get<{ id: string }, { hasApiKey: boolean }>(
