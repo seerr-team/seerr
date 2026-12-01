@@ -5221,6 +5221,8 @@ paths:
                 properties:
                   hasApiKey:
                     type: boolean
+        '500':
+          description: Something went wrong
     post:
       summary: Generate a personal API key
       description: Generates a key that authenticates as this user, replacing any existing key. The key is only returned once. Only available for your own account.
@@ -5242,6 +5244,10 @@ paths:
                 properties:
                   apiKey:
                     type: string
+        '401':
+          description: The personal API key used for the request was revoked or replaced
+        '500':
+          description: Something went wrong
     delete:
       summary: Revoke a personal API key
       description: Only available for your own account.
@@ -5256,6 +5262,8 @@ paths:
       responses:
         '204':
           description: API key revoked
+        '500':
+          description: Something went wrong
   /user/{userId}/settings/password:
     get:
       summary: Get password page informatiom

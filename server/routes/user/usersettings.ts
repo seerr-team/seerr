@@ -169,10 +169,31 @@ userSettingsRoutes.post<
   }
 });
 
-const setApiKeyHash = async (user: User, apiKeyHash: string | null) => {
-  user.settings ??= new UserSettings({ user });
-  user.settings.apiKeyHash = apiKeyHash;
-  await getRepository(User).save(user);
+// Writes only the key column, never the User row, so a stale req.user can't
+// write its permissions back. With expectedHash the write only lands while
+// that key is still the stored one.
+export const setApiKeyHash = async (
+  userId: number,
+  apiKeyHash: string | null,
+  expectedHash?: string
+): Promise<boolean> => {
+  const repository = getRepository(UserSettings);
+  const query = repository
+    .createQueryBuilder()
+    .update(UserSettings)
+    .set({ apiKeyHash })
+    .where('"userId" = :userId', { userId });
+  if (expectedHash) {
+    query.andWhere('"apiKeyHash" = :expectedHash', { expectedHash });
+  }
+  const { affected } = await query.execute();
+  if (affected || expectedHash) {
+    return !!affected;
+  }
+  if (!(await repository.exists({ where: { user: { id: userId } } }))) {
+    await repository.insert({ user: { id: userId }, apiKeyHash });
+  }
+  return true;
 };
 
 userSettingsRoutes.get<{ id: string }, { hasApiKey: boolean }>(
@@ -198,8 +219,22 @@ userSettingsRoutes.post<{ id: string }, { apiKey: string }>(
   isOwnProfile(),
   async (req, res, next) => {
     const apiKey = randomBytes(32).toString('base64url');
+    // A request signed with a personal key may only rotate that same key, so a
+    // revoke that lands first can't be undone by it.
+    const requestKey = req.header('X-API-Key');
+    const expectedHash =
+      requestKey && requestKey !== getSettings().main.apiKey
+        ? hashApiKey(requestKey)
+        : undefined;
     try {
-      await setApiKeyHash(req.user as User, hashApiKey(apiKey));
+      const saved = await setApiKeyHash(
+        Number(req.params.id),
+        hashApiKey(apiKey),
+        expectedHash
+      );
+      if (!saved) {
+        return next({ status: 401, message: 'API key is no longer valid.' });
+      }
       return res.status(200).json({ apiKey });
     } catch (e) {
       next({ status: 500, message: e.message });
@@ -212,7 +247,7 @@ userSettingsRoutes.delete<{ id: string }>(
   isOwnProfile(),
   async (req, res, next) => {
     try {
-      await setApiKeyHash(req.user as User, null);
+      await setApiKeyHash(Number(req.params.id), null);
       return res.status(204).send();
     } catch (e) {
       next({ status: 500, message: e.message });

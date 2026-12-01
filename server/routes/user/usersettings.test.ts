@@ -22,6 +22,7 @@ import express from 'express';
 import session from 'express-session';
 import request from 'supertest';
 import userRoutes from '.';
+import { setApiKeyHash } from './usersettings';
 
 const defaultAuthenticateResponse = {
   User: {
@@ -287,6 +288,42 @@ describe('/user/:id/settings/api-key', () => {
       userId
     );
     assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: false });
+  });
+
+  it('rotates the key when signed with the current key', async () => {
+    const { agent, userId } = await loginAs('demo@seerr.dev', 'test1234');
+    const url = `/user/${userId}/settings/api-key`;
+    const first = (await agent.post(url).expect(200)).body.apiKey;
+
+    const second = (
+      await request(app).post(url).set('X-API-Key', first).expect(200)
+    ).body.apiKey;
+    assert.strictEqual((await me(first)).status, 403);
+    assert.strictEqual((await me(second)).body.id, userId);
+  });
+
+  it('does not replace a key that was revoked or rotated in the meantime', async () => {
+    const { agent, userId } = await loginAs('demo@seerr.dev', 'test1234');
+    const url = `/user/${userId}/settings/api-key`;
+    const first = (await agent.post(url).expect(200)).body.apiKey;
+    await agent.delete(url).expect(204);
+
+    assert.strictEqual(
+      await setApiKeyHash(userId, hashApiKey('new'), hashApiKey(first)),
+      false
+    );
+    assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: false });
+  });
+
+  it('writes only the key, not the user', async () => {
+    const { userId } = await loginAs('demo@seerr.dev', 'test1234');
+    const users = getRepository(User);
+    const before = await users.findOneOrFail({ where: { id: userId } });
+    await users.update(userId, { permissions: Permission.REQUEST });
+
+    await setApiKeyHash(before.id, hashApiKey('k'));
+    const after = await users.findOneOrFail({ where: { id: userId } });
+    assert.strictEqual(after.permissions, Permission.REQUEST);
   });
 
   it("returns 403 for another user's key", async () => {
