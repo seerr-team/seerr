@@ -178,20 +178,29 @@ export const setApiKeyHash = async (
   expectedHash?: string
 ): Promise<boolean> => {
   const repository = getRepository(UserSettings);
-  const query = repository
-    .createQueryBuilder()
-    .update(UserSettings)
-    .set({ apiKeyHash })
-    .where('"userId" = :userId', { userId });
-  if (expectedHash) {
-    query.andWhere('"apiKeyHash" = :expectedHash', { expectedHash });
-  }
-  const { affected } = await query.execute();
+  const update = () => {
+    const query = repository
+      .createQueryBuilder()
+      .update(UserSettings)
+      .set({ apiKeyHash })
+      .where('"userId" = :userId', { userId });
+    if (expectedHash) {
+      query.andWhere('"apiKeyHash" = :expectedHash', { expectedHash });
+    }
+    return query.execute();
+  };
+  const { affected } = await update();
   if (affected || expectedHash) {
     return !!affected;
   }
-  if (!(await repository.exists({ where: { user: { id: userId } } }))) {
+  // No settings row yet. userId is unique, so if a concurrent request
+  // created it first the insert fails and we write over that row instead.
+  try {
     await repository.insert({ user: { id: userId }, apiKeyHash });
+  } catch (e) {
+    if (!(await update()).affected) {
+      throw e;
+    }
   }
   return true;
 };

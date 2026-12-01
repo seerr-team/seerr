@@ -315,6 +315,23 @@ describe('/user/:id/settings/api-key', () => {
     assert.deepStrictEqual((await agent.get(url)).body, { hasApiKey: false });
   });
 
+  it('stores the key when the settings row is created concurrently', async () => {
+    const { userId } = await loginAs('demo@seerr.dev', 'test1234');
+    await getRepository(UserSettings).delete({ user: { id: userId } });
+
+    const results = await Promise.all([
+      setApiKeyHash(userId, hashApiKey('a')),
+      setApiKeyHash(userId, hashApiKey('b')),
+    ]);
+    assert.deepStrictEqual(results, [true, true]);
+    const rows = await getRepository(UserSettings).find({
+      where: { user: { id: userId } },
+      select: ['id', 'apiKeyHash'],
+    });
+    assert.strictEqual(rows.length, 1);
+    assert.ok([hashApiKey('a'), hashApiKey('b')].includes(rows[0].apiKeyHash!));
+  });
+
   it('writes only the key, not the user', async () => {
     const { userId } = await loginAs('demo@seerr.dev', 'test1234');
     const users = getRepository(User);
