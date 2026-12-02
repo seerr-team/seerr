@@ -233,7 +233,8 @@ class PlexScanner
 
   private async processPlexMovie(plexitem: PlexLibraryItem) {
     const media = getUnignoredPlexMedia(plexitem.Media ?? []);
-    if (media.length === 0) {
+    // Unanalyzed movies (no Media) are still added, as before
+    if (plexitem.Media?.length && media.length === 0) {
       this.log(
         `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
       );
@@ -257,7 +258,8 @@ class PlexScanner
     tmdbId: number
   ) {
     const media = getUnignoredPlexMedia(plexitem.Media ?? []);
-    if (media.length === 0) {
+    // Unanalyzed movies (no Media) are still added, as before
+    if (plexitem.Media?.length && media.length === 0) {
       this.log(
         `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
       );
@@ -581,8 +583,11 @@ class PlexScanner
         season.ratingKey
       );
       if (episodes) {
+        // Unanalyzed episodes (no Media) are still candidates, as before
         const candidateEpisode = episodes.find(
-          (episode) => getUnignoredPlexMedia(episode.Media ?? []).length > 0
+          (episode) =>
+            !episode.Media?.length ||
+            getUnignoredPlexMedia(episode.Media).length > 0
         );
 
         if (candidateEpisode) {
@@ -603,7 +608,10 @@ class PlexScanner
       );
       if (episodes) {
         for (const episode of episodes) {
-          if (getUnignoredPlexMedia(episode.Media ?? []).length === 0) {
+          if (
+            episode.Media?.length &&
+            getUnignoredPlexMedia(episode.Media).length === 0
+          ) {
             continue;
           }
           const special = animeList.getSpecialEpisode(tvdbId, episode.index);

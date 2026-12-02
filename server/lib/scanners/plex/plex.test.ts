@@ -29,7 +29,7 @@ import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 Object.defineProperty(animeList, 'sync', {
   value: async () => {},
@@ -753,6 +753,68 @@ describe('Plex Scanner', () => {
 
       assert.strictEqual(scanned.status, MediaStatus.PARTIALLY_AVAILABLE);
       assert.strictEqual(scanned.status4k, MediaStatus.PARTIALLY_AVAILABLE);
+    });
+  });
+
+  describe('ignored path patterns', () => {
+    afterEach(() => {
+      getSettings().main.ignoredPathPatterns = [];
+    });
+
+    async function scanMovie(tmdbId: number, media: PlexLibraryItem['Media']) {
+      configurePlexLibraries([
+        { id: 'lib-movies', name: 'Movies', enabled: true, type: 'movie' },
+      ]);
+      getLibrariesImpl = async () => [
+        {
+          key: 'lib-movies',
+          title: 'Movies',
+          type: 'movie',
+          agent: 'tv.plex.agents.movie',
+        },
+      ];
+      getLibraryContentsImpl = async (id: string) =>
+        id === 'lib-movies'
+          ? {
+              totalSize: 1,
+              items: [
+                {
+                  ratingKey: `plex-movie-${tmdbId}`,
+                  title: 'Test Movie',
+                  guid: `tmdb://${tmdbId}`,
+                  type: 'movie',
+                  addedAt: 1,
+                  updatedAt: 1,
+                  Media: media,
+                },
+              ],
+            }
+          : { totalSize: 0, items: [] };
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      return getRepository(Media).findOne({
+        where: { tmdbId, mediaType: MediaType.MOVIE },
+      });
+    }
+
+    it('adds a movie Plex has not analyzed yet when no patterns are set', async () => {
+      const scanned = await scanMovie(7100, []);
+
+      assert.strictEqual(scanned?.status, MediaStatus.AVAILABLE);
+    });
+
+    it('skips a movie whose only file matches an ignore pattern', async () => {
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+
+      const scanned = await scanMovie(7101, [
+        {
+          ...fakePlexEpisodes('ignored-movie', 1, 1920)[0].Media[0],
+          Part: [{ file: '/movies/placeholders/Test Movie.mkv' }],
+        },
+      ]);
+
+      assert.strictEqual(scanned, null);
     });
   });
 });
