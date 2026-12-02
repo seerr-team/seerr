@@ -95,6 +95,8 @@ Media whose file paths match any of the configured patterns will be skipped duri
 
 If an item has multiple files or versions, only the matching ones are excluded. The item is only skipped entirely when every one of its files matches a pattern.
 
+Patterns only apply to Plex and Jellyfin. If Radarr or Sonarr still tracks a file, the item stays available even when that file's path matches a pattern.
+
 Patterns are case-insensitive regular expressions. A pattern matches if it is found anywhere in the file path; use `^` to match from the start. Path separators are normalized to forward slashes, so write patterns with `/`, even on Windows. To add a pattern, type it into the input field and press **Enter**. Invalid patterns, and patterns that could make scans very slow, are rejected with a warning and will not be saved.
 
 **Examples:**
