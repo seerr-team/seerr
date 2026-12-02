@@ -1,6 +1,7 @@
 import type {
   JellyfinLibraryItem,
   JellyfinLibraryItemExtended,
+  JellyfinMediaSource,
 } from '@server/api/jellyfin';
 import JellyfinAPI from '@server/api/jellyfin';
 import type { PlexMetadata } from '@server/api/plexapi';
@@ -29,6 +30,15 @@ import {
   getUnignoredPlexMedia,
   hasIgnoredPathPatterns,
 } from '@server/utils/mediaFilter';
+
+function hasJellyfin4kSource(mediaSources: JellyfinMediaSource[]): boolean {
+  return mediaSources.some((mediaSource) =>
+    mediaSource.MediaStreams.some(
+      (mediaStream) =>
+        mediaStream.Type === 'Video' && (mediaStream.Width ?? 0) > 2000
+    )
+  );
+}
 
 class AvailabilitySync {
   public running = false;
@@ -1245,7 +1255,6 @@ class AvailabilitySync {
     const ratingKey4k = media.jellyfinMediaId4k;
     let existsInJellyfin = false;
     let preventSeasonSearch = false;
-    let receivedEmptySeasonsMetadata = false;
 
     // Check each jellyfin instance to see if the media still exists
     // If found, we will assume the media exists and prevent removal
@@ -1257,11 +1266,8 @@ class AvailabilitySync {
         jellyfinMedia = await this.jellyfinClient?.getItemData(ratingKey);
 
         if (media.mediaType === 'tv' && jellyfinMedia !== undefined) {
-          const seasonsMetadata =
+          this.jellyfinSeasonsCache[ratingKey] =
             await this.jellyfinClient?.getSeasons(ratingKey);
-
-          this.jellyfinSeasonsCache[ratingKey] = seasonsMetadata;
-          receivedEmptySeasonsMetadata = seasonsMetadata.length === 0;
         }
       }
 
@@ -1269,15 +1275,13 @@ class AvailabilitySync {
         jellyfinMedia = await this.jellyfinClient?.getItemData(ratingKey4k);
 
         if (media.mediaType === 'tv' && jellyfinMedia !== undefined) {
-          const seasonsMetadata =
+          this.jellyfinSeasonsCache[ratingKey4k] =
             await this.jellyfinClient?.getSeasons(ratingKey4k);
-
-          this.jellyfinSeasonsCache[ratingKey4k] = seasonsMetadata;
-          receivedEmptySeasonsMetadata = seasonsMetadata.length === 0;
         }
       }
 
-      if (jellyfinMedia && media.mediaType === 'movie') {
+      // Movies without media source info are kept to avoid false removal
+      if (jellyfinMedia?.MediaSources?.length && media.mediaType === 'movie') {
         const mediaSources = getUnignoredJellyfinMediaSources(
           jellyfinMedia.MediaSources
         );
@@ -1285,13 +1289,10 @@ class AvailabilitySync {
         if (mediaSources.length === 0) {
           jellyfinMedia = undefined;
         } else if (
+          // Only re-check 4K when a pattern filtered out one of the sources
           is4k &&
-          !mediaSources.some((mediaSource) =>
-            mediaSource.MediaStreams.some(
-              (mediaStream) =>
-                mediaStream.Type === 'Video' && (mediaStream.Width ?? 0) > 2000
-            )
-          )
+          mediaSources.length < jellyfinMedia.MediaSources.length &&
+          !hasJellyfin4kSource(mediaSources)
         ) {
           jellyfinMedia = undefined;
         }
@@ -1321,16 +1322,6 @@ class AvailabilitySync {
     // we will have to prevent the season check from happening
     if (media.mediaType === 'tv') {
       const seasonsMap: Map<number, boolean> = new Map();
-      let seasonsConsidered = 0;
-      let allConsideredSeasonsHadMetadata = true;
-
-      const seasonsMetadata = is4k
-        ? ratingKey4k
-          ? (this.jellyfinSeasonsCache[ratingKey4k] ?? [])
-          : []
-        : ratingKey
-          ? (this.jellyfinSeasonsCache[ratingKey] ?? [])
-          : [];
 
       if (!preventSeasonSearch) {
         const filteredSeasons = media.seasons.filter(
@@ -1340,18 +1331,10 @@ class AvailabilitySync {
               MediaStatus.PARTIALLY_AVAILABLE
         );
 
-        seasonsConsidered = filteredSeasons.length;
-
         for (const season of filteredSeasons) {
-          const hasSeasonMetadata = seasonsMetadata.some(
-            (jellyfinSeason) =>
-              jellyfinSeason.IndexNumber === season.seasonNumber
-          );
-          allConsideredSeasonsHadMetadata &&= hasSeasonMetadata;
-
           const seasonExists = await this.seasonExistsInJellyfin(
             media,
-            season,
+            season.seasonNumber,
             is4k
           );
 
@@ -1361,14 +1344,33 @@ class AvailabilitySync {
         }
       }
 
+      // With ignored path patterns, the show only exists while some season
+      // Jellyfin lists still has unignored episodes. An empty season list or
+      // a failed lookup keeps it, as on Plex.
+      const activeKey = is4k ? ratingKey4k : ratingKey;
+      const jellyfinSeasons = activeKey
+        ? (this.jellyfinSeasonsCache[activeKey] ?? [])
+        : [];
+
       if (
         existsInJellyfin &&
-        seasonsMap.size === 0 &&
         !preventSeasonSearch &&
-        seasonsConsidered > 0 &&
-        (receivedEmptySeasonsMetadata || allConsideredSeasonsHadMetadata)
+        seasonsMap.size === 0 &&
+        hasIgnoredPathPatterns() &&
+        jellyfinSeasons.length > 0
       ) {
         existsInJellyfin = false;
+
+        // Unnumbered seasons can't be checked, so they keep the show
+        for (const { IndexNumber } of jellyfinSeasons) {
+          if (
+            IndexNumber === undefined ||
+            (await this.seasonExistsInJellyfin(media, IndexNumber, is4k))
+          ) {
+            existsInJellyfin = true;
+            break;
+          }
+        }
       }
 
       return { existsInJellyfin, seasonsMap };
@@ -1379,7 +1381,7 @@ class AvailabilitySync {
 
   private async seasonExistsInJellyfin(
     media: Media,
-    season: Season,
+    seasonNumber: number,
     is4k: boolean
   ): Promise<boolean> {
     const ratingKey = media.jellyfinMediaId;
@@ -1397,7 +1399,7 @@ class AvailabilitySync {
     }
 
     const seasonMeta = jellyfinSeasons?.find(
-      (jellyfinSeason) => jellyfinSeason.IndexNumber === season.seasonNumber
+      (jellyfinSeason) => jellyfinSeason.IndexNumber === seasonNumber
     );
 
     if (!seasonMeta || !activeKey) {
@@ -1412,7 +1414,7 @@ class AvailabilitySync {
         return false;
       }
 
-      if (!hasIgnoredPatterns && !is4k) {
+      if (!hasIgnoredPatterns) {
         return true;
       }
     }
@@ -1421,36 +1423,36 @@ class AvailabilitySync {
       const episodes = await this.jellyfinClient?.getEpisodes(
         activeKey,
         seasonMeta.Id,
-        hasIgnoredPatterns || is4k ? { includeMediaInfo: true } : undefined
+        hasIgnoredPatterns ? { includeMediaInfo: true } : undefined
       );
 
       const hasEpisodes = (episodes?.length ?? 0) > 0;
 
       this.jellyfinEpisodeExistsCache[cacheKey] = hasEpisodes;
 
-      if (!hasEpisodes || (!hasIgnoredPatterns && !is4k)) {
+      if (!hasEpisodes || !hasIgnoredPatterns) {
         return hasEpisodes;
       }
 
       return episodes.some((episode) => {
-        const mediaSources =
-          'MediaSources' in episode
-            ? getUnignoredJellyfinMediaSources(episode.MediaSources)
-            : [];
+        const sources =
+          ('MediaSources' in episode ? episode.MediaSources : undefined) ?? [];
 
-        return is4k
-          ? mediaSources.some((mediaSource) =>
-              mediaSource.MediaStreams.some(
-                (mediaStream) =>
-                  mediaStream.Type === 'Video' &&
-                  (mediaStream.Width ?? 0) > 2000
-              )
-            )
-          : mediaSources.length > 0;
+        // Episodes without media source info are kept to avoid false removal
+        if (sources.length === 0) {
+          return true;
+        }
+
+        const unignored = getUnignoredJellyfinMediaSources(sources);
+
+        // Only re-check 4K when a pattern filtered out one of the sources
+        return is4k && unignored.length < sources.length
+          ? hasJellyfin4kSource(unignored)
+          : unignored.length > 0;
       });
     } catch (ex) {
       logger.debug(
-        `Failed to check ignored paths for Jellyfin season ${season.seasonNumber} [TMDB ID ${media.tmdbId}].`,
+        `Failed to check ignored paths for Jellyfin season ${seasonNumber} [TMDB ID ${media.tmdbId}].`,
         {
           errorMessage: (ex as Error).message,
           label: 'AvailabilitySync',
