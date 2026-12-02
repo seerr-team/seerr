@@ -20,6 +20,17 @@ gauthier-th:
   socials:
     github: gauthier-th
 
+M0NsTeRRR:
+  name: M0NsTeRRR
+  page: true
+  title: Developer & Maintainer of Seerr
+  description: Core Maintainer & Developer of Seerr | NetOps/NetDev Engineer
+  url: https://github.com/M0NsTeRRR
+  email: seerr@mail.adminafk.fr
+  image_url: https://github.com/M0NsTeRRR.png
+  socials:
+    github: M0NsTeRRR
+
 seerr-team:
   name: Seerr Team
   title: The team behind Seerr, formerly known as the Jellyseerr and Overseerr teams.
