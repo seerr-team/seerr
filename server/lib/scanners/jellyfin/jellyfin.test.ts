@@ -21,12 +21,12 @@ import MediaRequest from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
 import { jellyfinFullScanner } from '@server/lib/scanners/jellyfin';
-import type { Library } from '@server/lib/settings';
+import type { Library, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 // --- Mock animeList.sync to avoid filesystem/network I/O in tests ---
 Object.defineProperty(animeList, 'sync', {
@@ -597,6 +597,123 @@ describe('Jellyfin Scanner', () => {
         updated.status,
         MediaStatus.PARTIALLY_AVAILABLE,
         'Show should stay PARTIALLY_AVAILABLE when a DELETED season is missing from the metadata provider'
+      );
+    });
+  });
+
+  describe('ignored path patterns', () => {
+    afterEach(() => {
+      getSettings().main.ignoredPathPatterns = [];
+    });
+
+    // One season holding the given episode file paths (null: no media info)
+    async function scanShow(
+      tmdbId: number,
+      episodePaths: (string | null)[],
+      { enable4k = false } = {}
+    ) {
+      configureJellyfinWithLibrary();
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+      // Only is4k decides whether 4K series detection is on
+      getSettings().sonarr = enable4k ? [{ is4k: true } as SonarrSettings] : [];
+
+      const showId = `jf-show-${tmdbId}`;
+      getTvShowImpl = async () => fakeTmdbShow(tmdbId);
+      getLibraryContentsImpl = async (id: string) =>
+        id === 'test-library-id' ? [fakeJellyfinSeriesItem(showId)] : [];
+      getItemDataImpl = async (id: string) =>
+        id === showId
+          ? fakeJellyfinShowMetadata(showId, String(tmdbId))
+          : undefined;
+      getSeasonsImpl = async (seriesID: string) =>
+        seriesID === showId ? [fakeJellyfinSeason(1, `${showId}-s1`)] : [];
+      getEpisodesImpl = async () =>
+        episodePaths.map(
+          (path, i) =>
+            ({
+              ...fakeJellyfinEpisodes(episodePaths.length)[i],
+              ...(path && {
+                MediaSources: [
+                  {
+                    Protocol: 'File',
+                    Id: `${showId}-source-${i}`,
+                    Path: path,
+                    Type: 'Default',
+                    VideoType: 'VideoFile',
+                    MediaStreams: [],
+                  },
+                ],
+              }),
+            }) as JellyfinLibraryItem
+        );
+
+      await runWithMockTimers(() => jellyfinFullScanner.run());
+
+      return getRepository(Media).findOne({ where: { tmdbId } });
+    }
+
+    it('still processes a show with no episodes yet when patterns are set', async () => {
+      assert.notStrictEqual(await scanShow(6200, []), null);
+    });
+
+    it('skips a show whose only episodes match an ignore pattern', async () => {
+      assert.strictEqual(
+        await scanShow(6201, ['/tv/placeholders/Test Show/S01E01.mkv']),
+        null
+      );
+    });
+
+    it('processes a show with ignored and unanalyzed episodes when 4K detection is on', async () => {
+      assert.notStrictEqual(
+        await scanShow(6202, ['/tv/placeholders/Test Show/S01E01.mkv', null], {
+          enable4k: true,
+        }),
+        null
+      );
+    });
+
+    it("skips a show whose only file is Agregarr's Season 00 trailer", async () => {
+      configureJellyfinWithLibrary();
+      // The patterns Agregarr sets on Seerr through the settings API
+      getSettings().main.ignoredPathPatterns = [
+        String.raw`\{edition-(Trailer|Placeholder|Coming Soon)\}\.mp4$`,
+        String.raw`Season 00/S00E00\.Trailer\.mp4$`,
+      ];
+      getSettings().main.enableSpecialEpisodes = false;
+      getSettings().sonarr = [];
+
+      const showId = 'jf-agregarr-show';
+      getTvShowImpl = async () => fakeTmdbShow(6203);
+      getLibraryContentsImpl = async (id: string) =>
+        id === 'test-library-id' ? [fakeJellyfinSeriesItem(showId)] : [];
+      getItemDataImpl = async (id: string) =>
+        id === showId ? fakeJellyfinShowMetadata(showId, '6203') : undefined;
+      getSeasonsImpl = async (seriesID: string) =>
+        seriesID === showId ? [fakeJellyfinSeason(0, `${showId}-s0`)] : [];
+      getEpisodesImpl = async (_seriesID: string, seasonID: string) =>
+        seasonID === `${showId}-s0`
+          ? [
+              {
+                ...fakeJellyfinEpisodes(1)[0],
+                MediaSources: [
+                  {
+                    Protocol: 'File',
+                    Id: `${showId}-trailer`,
+                    Path: '/tv/Upcoming Show (2027)/Season 00/S00E00.Trailer.mp4',
+                    Type: 'Default',
+                    VideoType: 'VideoFile',
+                    MediaStreams: [],
+                  },
+                ],
+              } as JellyfinLibraryItem,
+            ]
+          : [];
+
+      await runWithMockTimers(() => jellyfinFullScanner.run());
+
+      assert.strictEqual(
+        await getRepository(Media).findOne({ where: { tmdbId: 6203 } }),
+        null
       );
     });
   });

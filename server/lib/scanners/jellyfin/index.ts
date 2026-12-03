@@ -106,15 +106,25 @@ class JellyfinScanner
       }
       const episodes = await this.jfClient.getEpisodes(
         jellyfinitem.Id,
-        season.Id
+        season.Id,
+        hasIgnoredPathPatterns() ? { includeMediaInfo: true } : undefined
       );
-      if (!episodes[0]) {
+      // Skip episodes whose files are all ignored, as Plex does for HAMA
+      const episode = episodes.find(
+        (ep) =>
+          !isPathIgnored(
+            getJellyfinFilePaths(
+              'MediaSources' in ep ? ep.MediaSources : undefined
+            )
+          )
+      );
+      if (!episode) {
         this.log('No episode found for anidb movie', 'debug', {
           jellyfinitem,
         });
         return null;
       }
-      metadata = await this.jfClient.getItemData(episodes[0].Id);
+      metadata = await this.jfClient.getItemData(episode.Id);
       if (!metadata) {
         this.log('No metadata found for anidb movie', 'debug', {
           jellyfinitem,
@@ -138,9 +148,11 @@ class JellyfinScanner
       );
 
       if (filteredSources.length === 0) {
-        this.log(
-          `Skipping movie ${metadata.Name} (file path matched ignore pattern)`
-        );
+        if (metadata.MediaSources?.length) {
+          this.log(
+            `Skipping movie ${metadata.Name} (file path matched ignore pattern)`
+          );
+        }
         return;
       }
 
@@ -307,6 +319,7 @@ class JellyfinScanner
           : seasons.filter((sn) => sn.season_number !== 0);
         const hasIgnoredPatterns = hasIgnoredPathPatterns();
         const needMediaInfo = this.enable4kShow || hasIgnoredPatterns;
+        let hasKeptEpisodes = false;
 
         for (const season of filteredSeasons) {
           const matchedJellyfinSeason = jellyfinSeasons.find((md) => {
@@ -342,6 +355,7 @@ class JellyfinScanner
                   : [];
               return !isPathIgnored(paths);
             });
+            hasKeptEpisodes ||= episodes.length > 0;
 
             for (const episode of episodes) {
               let episodeCount = 1;
@@ -423,11 +437,17 @@ class JellyfinScanner
           }
         }
 
-        const hasAnyEpisodes = processableSeasons.some(
-          (s) => s.episodes > 0 || s.episodes4k > 0
-        );
+        // Skipping looks at this entry's own files, not the AniDB running total
+        const skipShow =
+          !hasKeptEpisodes &&
+          hasIgnoredPatterns &&
+          (await this.hasOnlyIgnoredFiles(Id, jellyfinSeasons));
 
-        if (hasAnyEpisodes || !hasIgnoredPatterns) {
+        if (skipShow) {
+          this.log(
+            `Skipping show ${tvShow.name} (every file matched an ignore pattern)`
+          );
+        } else {
           await this.processShow(
             tvShow.id,
             tvShow.external_ids?.tvdb_id,
@@ -459,6 +479,37 @@ class JellyfinScanner
         { errorMessage: e.message, jellyfinitem }
       );
     }
+  }
+
+  // Whether the show has files and every one of them is ignored. Checks every
+  // season Jellyfin lists, since placeholders can sit in seasons the scan
+  // skips (Agregarr puts TV trailers in Season 00). Episodes without media
+  // source info keep the show.
+  private async hasOnlyIgnoredFiles(
+    seriesId: string,
+    seasons: JellyfinLibraryItem[]
+  ): Promise<boolean> {
+    let hasFiles = false;
+
+    for (const season of seasons) {
+      const episodes = await this.jfClient.getEpisodes(seriesId, season.Id, {
+        includeMediaInfo: true,
+      });
+
+      for (const episode of episodes) {
+        const paths = getJellyfinFilePaths(
+          'MediaSources' in episode ? episode.MediaSources : undefined
+        );
+
+        if (paths.length === 0 || !isPathIgnored(paths)) {
+          return false;
+        }
+
+        hasFiles = true;
+      }
+    }
+
+    return hasFiles;
   }
 
   private async processItem(item: JellyfinLibraryItem): Promise<void> {
