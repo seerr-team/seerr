@@ -3857,6 +3857,8 @@ describe('AvailabilitySync', () => {
 
     const jellyfinSync = availabilitySync as unknown as {
       jellyfinClient: JellyfinAPI;
+      enable4kMovie: boolean;
+      enable4kShow: boolean;
       mediaExistsInJellyfin: (
         media: Media,
         is4k: boolean
@@ -4022,6 +4024,224 @@ describe('AvailabilitySync', () => {
         false
       );
       assert.strictEqual(existsInJellyfin, true);
+    });
+
+    function newJellyfinClient(): JellyfinAPI {
+      return new JellyfinAPI(
+        'http://localhost',
+        'test-api-key',
+        'test-device-id'
+      );
+    }
+
+    // One tracked season 1 in both tiers, sharing one Jellyfin item
+    function jellyfinShowMedia(tmdbId: number, showId: string): Media {
+      const media = new Media();
+      media.tmdbId = tmdbId;
+      media.mediaType = MediaType.TV;
+      media.status = MediaStatus.AVAILABLE;
+      media.status4k = MediaStatus.AVAILABLE;
+      media.jellyfinMediaId = showId;
+      media.jellyfinMediaId4k = showId;
+      media.seasons = [
+        new Season({
+          seasonNumber: 1,
+          status: MediaStatus.AVAILABLE,
+          status4k: MediaStatus.AVAILABLE,
+        }),
+      ];
+      return media;
+    }
+
+    it('caches a failed Jellyfin episode lookup as existing, as upstream does', async () => {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = [];
+
+      const showId = 'jellyfin-flaky-show-4108';
+      const media = jellyfinShowMedia(4108, showId);
+      let episodeCalls = 0;
+
+      getItemDataImpl = async (id: string) =>
+        id === showId ? fakeJellyfinShow(showId, '4108') : undefined;
+      getSeasonsImpl = async () => [fakeJellyfinSeason(1, `${showId}-s1`)];
+      getEpisodesImpl = async () => {
+        episodeCalls += 1;
+        if (episodeCalls === 1) {
+          throw new Error('timeout');
+        }
+        return [];
+      };
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      await jellyfinSync.mediaExistsInJellyfin(media, false);
+      const { seasonsMap } = await jellyfinSync.mediaExistsInJellyfin(
+        media,
+        true
+      );
+
+      assert.strictEqual(seasonsMap?.get(1), true);
+      assert.strictEqual(episodeCalls, 1);
+    });
+
+    it('drops non-4K Jellyfin movie availability when only its 1080p file is ignored', async () => {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+      jellyfinSync.enable4kMovie = true;
+
+      const media = new Media();
+      media.tmdbId = 4109;
+      media.mediaType = MediaType.MOVIE;
+      media.status = MediaStatus.AVAILABLE;
+      media.jellyfinMediaId = 'jellyfin-mixed-4109';
+
+      getItemDataImpl = async (id: string) =>
+        id === 'jellyfin-mixed-4109'
+          ? fakeJellyfinMovie(id, '4109', [
+              fakeJellyfinMediaSource(
+                '/movies/placeholders/Test Movie.mkv',
+                1920
+              ),
+              fakeJellyfinMediaSource('/movies/Test Movie-4k.mkv', 3840),
+            ])
+          : undefined;
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      try {
+        const { existsInJellyfin } = await jellyfinSync.mediaExistsInJellyfin(
+          media,
+          false
+        );
+        assert.strictEqual(existsInJellyfin, false);
+      } finally {
+        jellyfinSync.enable4kMovie = false;
+      }
+    });
+
+    // The patterns Agregarr sets on Seerr through the settings API
+    const agregarrPatterns = [
+      String.raw`\{edition-(Trailer|Placeholder|Coming Soon)\}\.mp4$`,
+      String.raw`Season 00/S00E00\.Trailer\.mp4$`,
+    ];
+
+    it("drops 4K Jellyfin movie availability when only Agregarr's 1080p trailer remains", async () => {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = agregarrPatterns;
+
+      const media = new Media();
+      media.tmdbId = 4112;
+      media.mediaType = MediaType.MOVIE;
+      media.status4k = MediaStatus.AVAILABLE;
+      media.jellyfinMediaId4k = 'jellyfin-placeholder-4112';
+
+      getItemDataImpl = async (id: string) =>
+        id === 'jellyfin-placeholder-4112'
+          ? fakeJellyfinMovie(id, '4112', [
+              fakeJellyfinMediaSource(
+                '/movies/Up Movie (2027)/Up Movie (2027) {tmdb-4112} {edition-Trailer}.mp4',
+                1920
+              ),
+            ])
+          : undefined;
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      const { existsInJellyfin } = await jellyfinSync.mediaExistsInJellyfin(
+        media,
+        true
+      );
+      assert.strictEqual(existsInJellyfin, false);
+    });
+
+    it("drops 4K Jellyfin show availability when only Agregarr's Season 00 trailer remains", async () => {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = agregarrPatterns;
+
+      const showId = 'jellyfin-placeholder-show-4113';
+      const media = jellyfinShowMedia(4113, showId);
+
+      getItemDataImpl = async (id: string) =>
+        id === showId ? fakeJellyfinShow(showId, '4113') : undefined;
+      getSeasonsImpl = async () => [fakeJellyfinSeason(0, `${showId}-s0`)];
+      getEpisodesImpl = async () => [
+        {
+          ...fakeJellyfinEpisodes(1)[0],
+          MediaSources: [
+            fakeJellyfinMediaSource(
+              '/tv/Up Show (2027)/Season 00/S00E00.Trailer.mp4',
+              1920
+            ),
+          ],
+        } as JellyfinLibraryItemExtended,
+      ];
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      const { existsInJellyfin } = await jellyfinSync.mediaExistsInJellyfin(
+        media,
+        true
+      );
+      assert.strictEqual(existsInJellyfin, false);
+    });
+
+    it('keeps a Jellyfin show with empty seasons when no pattern matched', async () => {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = ['nomatch-xyz/'];
+
+      const showId = 'jellyfin-empty-show-4110';
+      const media = jellyfinShowMedia(4110, showId);
+
+      getItemDataImpl = async (id: string) =>
+        id === showId ? fakeJellyfinShow(showId, '4110') : undefined;
+      getSeasonsImpl = async () => [fakeJellyfinSeason(1, `${showId}-s1`)];
+      getEpisodesImpl = async () => [];
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      const { existsInJellyfin } = await jellyfinSync.mediaExistsInJellyfin(
+        media,
+        false
+      );
+      assert.strictEqual(existsInJellyfin, true);
+    });
+
+    it('keeps a non-4K Plex show with empty seasons when no pattern matched', async () => {
+      configurePlex();
+      getSettings().main.ignoredPathPatterns = ['nomatch-xyz/'];
+
+      const media = new Media();
+      media.tmdbId = 4111;
+      media.mediaType = MediaType.TV;
+      media.status = MediaStatus.AVAILABLE;
+      media.ratingKey = 'plex-empty-show-rk';
+      media.seasons = [
+        new Season({
+          seasonNumber: 1,
+          status: MediaStatus.AVAILABLE,
+          status4k: MediaStatus.UNKNOWN,
+        }),
+      ];
+
+      getMetadataImpl = async (key: string) => {
+        if (key === 'plex-empty-show-rk') {
+          return fakePlexShow('plex-empty-show-rk');
+        }
+        throw new Error('404');
+      };
+      getChildrenMetadataImpl = async (key: string) =>
+        key === 'plex-empty-show-rk'
+          ? [fakePlexSeason(1, 'plex-empty-show-s1-rk')]
+          : [];
+
+      const sync = availabilitySync as unknown as {
+        plexClient: PlexAPI;
+        enable4kShow: boolean;
+        mediaExistsInPlex: (
+          media: Media,
+          is4k: boolean
+        ) => Promise<{ existsInPlex: boolean }>;
+      };
+      sync.plexClient = new PlexAPI({ plexToken: 'test-plex-token' });
+      sync.enable4kShow = false;
+
+      const { existsInPlex } = await sync.mediaExistsInPlex(media, false);
+      assert.strictEqual(existsInPlex, true);
     });
   });
 });
