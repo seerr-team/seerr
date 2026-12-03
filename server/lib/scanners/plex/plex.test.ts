@@ -816,5 +816,168 @@ describe('Plex Scanner', () => {
 
       assert.strictEqual(scanned, null);
     });
+
+    const ignoredEpisodeMedia = {
+      ...fakePlexEpisodes('ignored-show', 1, 1920)[0].Media[0],
+      Part: [{ file: '/tv/placeholders/Test Show/S01E01.mkv' }],
+    };
+
+    // One season with one episode per given Media list
+    async function scanShow(
+      tmdbId: number,
+      episodeMedia: PlexMetadata['Media'][],
+      { enable4k = false } = {}
+    ) {
+      configurePlexLibraries([
+        { id: 'lib-tv', name: 'TV', enabled: true, type: 'show' },
+      ]);
+      if (enable4k) {
+        enableSonarr4k();
+      }
+      getTvShowImpl = async () => fakeTmdbShow(tmdbId);
+      getLibrariesImpl = async () => [
+        {
+          key: 'lib-tv',
+          title: 'TV',
+          type: 'show',
+          agent: 'tv.plex.agents.series',
+        },
+      ];
+      getLibraryContentsImpl = async (id: string) =>
+        id === 'lib-tv'
+          ? {
+              totalSize: 1,
+              items: [fakePlexLibraryShow(`plex-show-${tmdbId}`, tmdbId)],
+            }
+          : { totalSize: 0, items: [] };
+      getMetadataImpl = async (key: string) => {
+        if (key === `plex-show-${tmdbId}`) {
+          return fakePlexShowMetadata(key, tmdbId, [
+            fakePlexSeason(1, `plex-show-${tmdbId}-s1`),
+          ]);
+        }
+        throw new Error('404');
+      };
+      getChildrenMetadataImpl = async (key: string) =>
+        key === `plex-show-${tmdbId}-s1`
+          ? fakePlexEpisodes(`show-${tmdbId}`, episodeMedia.length, 1920).map(
+              (episode, i) => ({ ...episode, Media: episodeMedia[i] })
+            )
+          : [];
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      return getRepository(Media).findOne({
+        where: { tmdbId, mediaType: MediaType.TV },
+      });
+    }
+
+    it('adds a show Plex has not analyzed yet when patterns are set', async () => {
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+
+      const scanned = await scanShow(7102, [[], []]);
+
+      assert.notStrictEqual(scanned, null);
+    });
+
+    it('skips a show whose only episodes match an ignore pattern', async () => {
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+
+      const scanned = await scanShow(7103, [[ignoredEpisodeMedia]]);
+
+      assert.strictEqual(scanned, null);
+    });
+
+    it('adds a show with ignored and unanalyzed episodes when 4K detection is on', async () => {
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+
+      const scanned = await scanShow(7104, [[ignoredEpisodeMedia], []], {
+        enable4k: true,
+      });
+
+      assert.notStrictEqual(scanned, null);
+    });
+
+    it("leaves a requested show alone when Plex only has Agregarr's Season 00 trailer", async () => {
+      configurePlexLibraries([
+        { id: 'lib-tv', name: 'TV', enabled: true, type: 'show' },
+      ]);
+      // The patterns Agregarr sets on Seerr through the settings API
+      getSettings().main.ignoredPathPatterns = [
+        String.raw`\{edition-(Trailer|Placeholder|Coming Soon)\}\.mp4$`,
+        String.raw`Season 00/S00E00\.Trailer\.mp4$`,
+      ];
+      getSettings().main.enableSpecialEpisodes = false;
+
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 7105,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          status4k: MediaStatus.UNKNOWN,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      getTvShowImpl = async () => fakeTmdbShow(7105);
+      getLibrariesImpl = async () => [
+        {
+          key: 'lib-tv',
+          title: 'TV',
+          type: 'show',
+          agent: 'tv.plex.agents.series',
+        },
+      ];
+      getLibraryContentsImpl = async (id: string) =>
+        id === 'lib-tv'
+          ? {
+              totalSize: 1,
+              items: [fakePlexLibraryShow('plex-agregarr-show', 7105)],
+            }
+          : { totalSize: 0, items: [] };
+      getMetadataImpl = async (key: string) => {
+        if (key === 'plex-agregarr-show') {
+          return fakePlexShowMetadata(key, 7105, [
+            fakePlexSeason(0, 'plex-agregarr-s0'),
+          ]);
+        }
+        throw new Error('404');
+      };
+      getChildrenMetadataImpl = async (key: string) =>
+        key === 'plex-agregarr-s0'
+          ? [
+              {
+                ...fakePlexEpisodes('agregarr', 1, 1920)[0],
+                Media: [
+                  {
+                    ...fakePlexEpisodes('agregarr', 1, 1920)[0].Media[0],
+                    Part: [
+                      {
+                        file: '/tv/Upcoming Show (2027)/Season 00/S00E00.Trailer.mp4',
+                      },
+                    ],
+                  },
+                ],
+              },
+            ]
+          : [];
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      const scanned = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 7105, mediaType: MediaType.TV },
+        relations: { seasons: true },
+      });
+      assert.strictEqual(scanned.status, MediaStatus.PROCESSING);
+      assert.strictEqual(scanned.seasons[0].status, MediaStatus.PROCESSING);
+      assert.strictEqual(scanned.plexRatingKeys ?? null, null);
+    });
   });
 });

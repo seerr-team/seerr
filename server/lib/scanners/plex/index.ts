@@ -232,8 +232,8 @@ class PlexScanner
   }
 
   private async processPlexMovie(plexitem: PlexLibraryItem) {
-    const media = getUnignoredPlexMedia(plexitem.Media ?? []);
-    // Unanalyzed movies (no Media) are still added, as before
+    const media = getUnignoredPlexMedia(plexitem.Media);
+    // Unanalyzed movies (empty Media) are still added, as before
     if (plexitem.Media?.length && media.length === 0) {
       this.log(
         `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
@@ -257,8 +257,8 @@ class PlexScanner
     plexitem: PlexMetadata,
     tmdbId: number
   ) {
-    const media = getUnignoredPlexMedia(plexitem.Media ?? []);
-    // Unanalyzed movies (no Media) are still added, as before
+    const media = getUnignoredPlexMedia(plexitem.Media);
+    // Unanalyzed movies (empty Media) are still added, as before
     if (plexitem.Media?.length && media.length === 0) {
       this.log(
         `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
@@ -344,7 +344,7 @@ class PlexScanner
     const processableSeasons: ProcessableSeason[] = [];
 
     const settings = getSettings();
-    const hasIgnoredPatterns = hasIgnoredPathPatterns();
+    let hasKeptEpisodes = false;
 
     const filteredSeasons = settings.main.enableSpecialEpisodes
       ? seasons
@@ -361,17 +361,16 @@ class PlexScanner
           matchedPlexSeason.ratingKey
         );
 
-        const episodes = hasIgnoredPatterns
-          ? allEpisodes
-              .map((episode) => ({
-                episode,
-                media: getUnignoredPlexMedia(episode.Media ?? []),
-              }))
-              .filter(({ media }) => media.length > 0)
-          : allEpisodes.map((episode) => ({
-              episode,
-              media: episode.Media ?? [],
-            }));
+        // Unanalyzed episodes (no Media) are kept, as without patterns
+        const episodes = allEpisodes
+          .map((episode) => ({
+            episode,
+            media: episode.Media && getUnignoredPlexMedia(episode.Media),
+          }))
+          .filter(
+            ({ episode, media }) => !episode.Media?.length || media.length > 0
+          );
+        hasKeptEpisodes ||= episodes.length > 0;
 
         // Total episodes that are in standard definition (not 4k)
         const totalStandard = episodes.filter(({ media }) =>
@@ -403,19 +402,54 @@ class PlexScanner
       }
     }
 
-    const hasAnyEpisodes = processableSeasons.some(
-      (s) => s.episodes > 0 || s.episodes4k > 0
-    );
+    if (
+      !hasKeptEpisodes &&
+      hasIgnoredPathPatterns() &&
+      (await this.hasOnlyIgnoredFiles(metadata.Children?.Metadata ?? []))
+    ) {
+      this.log(
+        `Skipping show ${metadata.title} (every file matched an ignore pattern)`
+      );
+      return;
+    }
 
-    const tvdbId = mediaIds.tvdbId ?? tvShow.external_ids?.tvdb_id;
-
-    if (hasAnyEpisodes || !hasIgnoredPatterns) {
-      await this.processShow(mediaIds.tmdbId, tvdbId, processableSeasons, {
+    await this.processShow(
+      mediaIds.tmdbId,
+      mediaIds.tvdbId ?? tvShow.external_ids.tvdb_id,
+      processableSeasons,
+      {
         mediaAddedAt: new Date(metadata.addedAt * 1000),
         ratingKey: ratingKey,
         title: metadata.title,
-      });
+      }
+    );
+  }
+
+  // Whether the show has files and every one of them is ignored. Checks every
+  // season Plex lists, since placeholders can sit in seasons the scan skips
+  // (Agregarr puts TV trailers in Season 00). Unanalyzed episodes keep it.
+  private async hasOnlyIgnoredFiles(seasons: PlexMetadata[]): Promise<boolean> {
+    let hasFiles = false;
+
+    for (const season of seasons) {
+      const episodes = await this.plexClient.getChildrenMetadata(
+        season.ratingKey
+      );
+
+      for (const episode of episodes) {
+        if (!episode.Media?.length) {
+          return false;
+        }
+
+        if (getUnignoredPlexMedia(episode.Media).length > 0) {
+          return false;
+        }
+
+        hasFiles = true;
+      }
     }
+
+    return hasFiles;
   }
 
   private async getMediaIds(plexitem: PlexLibraryItem): Promise<MediaIds> {
