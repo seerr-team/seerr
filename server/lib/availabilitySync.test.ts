@@ -4243,5 +4243,86 @@ describe('AvailabilitySync', () => {
       const { existsInPlex } = await sync.mediaExistsInPlex(media, false);
       assert.strictEqual(existsInPlex, true);
     });
+
+    // A shared Jellyfin item with 4K detection on, whose seasons hold one
+    // episode per [path, width] source
+    async function checkJellyfin4kShow(
+      tmdbId: number,
+      seasonEpisodes: Record<number, [string, number][]>,
+      is4k: boolean
+    ) {
+      configureJellyfin();
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+      jellyfinSync.enable4kShow = true;
+
+      const showId = `jellyfin-4k-show-${tmdbId}`;
+      const media = jellyfinShowMedia(tmdbId, showId);
+      const seasonId = (n: number) => `${showId}-s${n}`;
+
+      getItemDataImpl = async (id: string) =>
+        id === showId ? fakeJellyfinShow(showId, String(tmdbId)) : undefined;
+      getSeasonsImpl = async () =>
+        Object.keys(seasonEpisodes).map((n) =>
+          fakeJellyfinSeason(Number(n), seasonId(Number(n)))
+        );
+      getEpisodesImpl = async (_seriesID: string, id: string) => {
+        const entry = Object.entries(seasonEpisodes).find(
+          ([n]) => seasonId(Number(n)) === id
+        );
+        return (entry?.[1] ?? []).map(
+          ([path, width], i) =>
+            ({
+              ...fakeJellyfinEpisodes(i + 1)[i],
+              Id: `${id}-e${i + 1}`,
+              MediaSources: [fakeJellyfinMediaSource(path, width)],
+            }) as JellyfinLibraryItemExtended
+        );
+      };
+      jellyfinSync.jellyfinClient = newJellyfinClient();
+
+      try {
+        return await jellyfinSync.mediaExistsInJellyfin(media, is4k);
+      } finally {
+        jellyfinSync.enable4kShow = false;
+      }
+    }
+
+    it('drops a 4K Jellyfin season when its only 4K file is ignored and another episode is 1080p', async () => {
+      const { seasonsMap } = await checkJellyfin4kShow(
+        4114,
+        {
+          1: [
+            ['/tv/placeholders/Show/Season 01/S01E01.mkv', 3840],
+            ['/tv/Show/Season 01/S01E02.mkv', 1920],
+          ],
+        },
+        true
+      );
+      assert.strictEqual(seasonsMap?.get(1), undefined);
+    });
+
+    it('drops 4K Jellyfin show availability when only 1080p files remain in other seasons', async () => {
+      const { existsInJellyfin } = await checkJellyfin4kShow(
+        4115,
+        {
+          1: [['/tv/placeholders/Show/Season 01/S01E01.mkv', 3840]],
+          2: [['/tv/Show/Season 02/S02E01.mkv', 1920]],
+        },
+        true
+      );
+      assert.strictEqual(existsInJellyfin, false);
+    });
+
+    it('keeps the non-4K Jellyfin show tier when real 1080p files remain in other seasons', async () => {
+      const { existsInJellyfin } = await checkJellyfin4kShow(
+        4116,
+        {
+          1: [['/tv/placeholders/Show/Season 01/S01E01.mkv', 1920]],
+          2: [['/tv/Show/Season 02/S02E01.mkv', 1920]],
+        },
+        false
+      );
+      assert.strictEqual(existsInJellyfin, true);
+    });
   });
 });
