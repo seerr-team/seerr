@@ -1375,7 +1375,6 @@ class AvailabilitySync {
       if (
         existsInJellyfin &&
         !preventSeasonSearch &&
-        seasonsMap.size === 0 &&
         hasIgnoredPathPatterns() &&
         jellyfinSeasons.length > 0
       ) {
@@ -1403,6 +1402,11 @@ class AvailabilitySync {
         }
 
         existsInJellyfin = tierPresent || !removedByPattern;
+
+        // Seasons kept only because nothing was removed from them go too
+        if (!existsInJellyfin) {
+          seasonsMap.clear();
+        }
       }
 
       return { existsInJellyfin, seasonsMap };

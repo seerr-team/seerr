@@ -4249,7 +4249,8 @@ describe('AvailabilitySync', () => {
     async function checkJellyfin4kShow(
       tmdbId: number,
       seasonEpisodes: Record<number, [string, number][]>,
-      is4k: boolean
+      is4k: boolean,
+      trackedSeasons = [1]
     ) {
       configureJellyfin();
       getSettings().main.ignoredPathPatterns = ['placeholders/'];
@@ -4257,6 +4258,14 @@ describe('AvailabilitySync', () => {
 
       const showId = `jellyfin-4k-show-${tmdbId}`;
       const media = jellyfinShowMedia(tmdbId, showId);
+      media.seasons = trackedSeasons.map(
+        (seasonNumber) =>
+          new Season({
+            seasonNumber,
+            status: MediaStatus.AVAILABLE,
+            status4k: MediaStatus.AVAILABLE,
+          })
+      );
       const seasonId = (n: number) => `${showId}-s${n}`;
 
       getItemDataImpl = async (id: string) =>
@@ -4311,6 +4320,20 @@ describe('AvailabilitySync', () => {
         true
       );
       assert.strictEqual(existsInJellyfin, false);
+    });
+
+    it('drops 4K Jellyfin show availability when a tracked season only has 1080p files left', async () => {
+      const { existsInJellyfin, seasonsMap } = await checkJellyfin4kShow(
+        4117,
+        {
+          1: [['/tv/placeholders/Show/Season 01/S01E01.mkv', 3840]],
+          2: [['/tv/Show/Season 02/S02E01.mkv', 1920]],
+        },
+        true,
+        [1, 2]
+      );
+      assert.strictEqual(existsInJellyfin, false);
+      assert.strictEqual(seasonsMap?.size, 0);
     });
 
     it('keeps the non-4K Jellyfin show tier when real 1080p files remain in other seasons', async () => {
