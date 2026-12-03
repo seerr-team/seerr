@@ -31,13 +31,27 @@ import {
   hasIgnoredPathPatterns,
 } from '@server/utils/mediaFilter';
 
-function hasJellyfin4kSource(mediaSources: JellyfinMediaSource[]): boolean {
-  return mediaSources.some((mediaSource) =>
-    mediaSource.MediaStreams.some(
-      (mediaStream) =>
-        mediaStream.Type === 'Video' && (mediaStream.Width ?? 0) > 2000
-    )
+function isJellyfin4kSource(mediaSource: JellyfinMediaSource): boolean {
+  return mediaSource.MediaStreams.some(
+    (mediaStream) =>
+      mediaStream.Type === 'Video' && (mediaStream.Width ?? 0) > 2000
   );
+}
+
+// Upstream never checks resolution here, so nothing changes unless a pattern
+// removed a source. Once one did, a tier only remains with a real file of its
+// own. A source that isn't clearly 4K counts as non-4K.
+function jellyfinTierRemains(
+  sources: JellyfinMediaSource[],
+  unignored: JellyfinMediaSource[],
+  is4k: boolean,
+  enable4k: boolean
+): boolean {
+  // Without 4K detection every file counts toward the non-4K tier
+  const inTier = (mediaSource: JellyfinMediaSource) =>
+    (!is4k && !enable4k) || isJellyfin4kSource(mediaSource) === is4k;
+
+  return unignored.length === sources.length || unignored.some(inTier);
 }
 
 class AvailabilitySync {
@@ -46,7 +60,7 @@ class AvailabilitySync {
   private plexSeasonsCache: Record<string, PlexMetadata[]>;
   private plexEpisodeExistsCache: Record<
     string,
-    { exists: boolean; verified: boolean }
+    { exists: boolean; verified: boolean; filtered: boolean }
   >;
   private plexMetadataCache: Record<string, PlexMetadata | undefined>;
   private plexRatingKeyProbeCache: Record<
@@ -1000,14 +1014,16 @@ class AvailabilitySync {
   ): Promise<{
     hasTier: boolean;
     verified: boolean;
+    filtered: boolean;
   }> {
     const cachedSeasons = this.plexSeasonsCache[ratingKey];
     if (!cachedSeasons?.length) {
-      return { hasTier: false, verified: false };
+      return { hasTier: false, verified: false, filtered: false };
     }
 
     let hasTier = false;
     let verified = true;
+    let filtered = false;
 
     for (const season of cachedSeasons) {
       const cacheKey = `${is4k ? '4k' : 'std'}-${season.ratingKey}`;
@@ -1018,6 +1034,7 @@ class AvailabilitySync {
         if (!cached.verified) {
           verified = false;
         }
+        filtered ||= cached.filtered;
         if (cached.exists) {
           hasTier = true;
           break;
@@ -1034,9 +1051,10 @@ class AvailabilitySync {
         if (!episodeVerified) {
           verified = false;
         }
-        const episodeVersions = episodes.flatMap((episode) =>
-          getUnignoredPlexMedia(episode.Media ?? [])
-        );
+        const allVersions = episodes.flatMap((episode) => episode.Media ?? []);
+        const episodeVersions = getUnignoredPlexMedia(allVersions);
+        const seasonFiltered = episodeVersions.length < allVersions.length;
+        filtered ||= seasonFiltered;
         const seasonHasTier = this.seasonHasTieredEpisodes(
           episodeVersions,
           is4k
@@ -1044,11 +1062,13 @@ class AvailabilitySync {
         this.plexEpisodeExistsCache[cacheKey] = {
           exists: seasonHasTier,
           verified: episodeVerified,
+          filtered: seasonFiltered,
         };
         if (!(otherCacheKey in this.plexEpisodeExistsCache)) {
           this.plexEpisodeExistsCache[otherCacheKey] = {
             exists: this.seasonHasTieredEpisodes(episodeVersions, !is4k),
             verified: episodeVerified,
+            filtered: seasonFiltered,
           };
         }
         if (seasonHasTier) {
@@ -1060,7 +1080,7 @@ class AvailabilitySync {
       }
     }
 
-    return { hasTier, verified };
+    return { hasTier, verified, filtered };
   }
 
   private async mediaExistsInPlex(
@@ -1120,11 +1140,14 @@ class AvailabilitySync {
         continue;
       }
 
-      const { hasTier, verified } = await this.tvKeyHasTieredEpisodes(
+      const { hasTier, verified, filtered } = await this.tvKeyHasTieredEpisodes(
         ratingKey,
         is4k
       );
-      if (hasTier || !verified) {
+      // Without 4K detection upstream skips this check, so the show is only
+      // dropped when patterns removed its episodes
+      const viaPatternsOnly = !is4k && !this.enable4kShow;
+      if (hasTier || !verified || (viaPatternsOnly && !filtered)) {
         existsInPlex = true;
       }
     }
@@ -1211,9 +1234,9 @@ class AvailabilitySync {
         const episodes =
           (await this.plexClient?.getChildrenMetadata(seasonMeta.ratingKey)) ??
           [];
-        const episodeVersions = episodes.flatMap((episode) =>
-          getUnignoredPlexMedia(episode.Media ?? [])
-        );
+        const allVersions = episodes.flatMap((episode) => episode.Media ?? []);
+        const episodeVersions = getUnignoredPlexMedia(allVersions);
+        const seasonFiltered = episodeVersions.length < allVersions.length;
         const episodeVerified =
           episodes.length === 0 ||
           episodes.every((episode) => episode.Media?.length);
@@ -1224,11 +1247,13 @@ class AvailabilitySync {
         this.plexEpisodeExistsCache[cacheKey] = {
           exists: seasonExists,
           verified: episodeVerified,
+          filtered: seasonFiltered,
         };
         if (!(otherCacheKey in this.plexEpisodeExistsCache)) {
           this.plexEpisodeExistsCache[otherCacheKey] = {
             exists: this.seasonHasTieredEpisodes(episodeVersions, !is4k),
             verified: episodeVerified,
+            filtered: seasonFiltered,
           };
         }
         if (seasonExists || !episodeVerified) {
@@ -1238,6 +1263,7 @@ class AvailabilitySync {
         this.plexEpisodeExistsCache[cacheKey] = {
           exists: true,
           verified: true,
+          filtered: false,
         };
         return true;
       }
@@ -1281,21 +1307,17 @@ class AvailabilitySync {
       }
 
       // Movies without media source info are kept to avoid false removal
-      if (jellyfinMedia?.MediaSources?.length && media.mediaType === 'movie') {
-        const mediaSources = getUnignoredJellyfinMediaSources(
-          jellyfinMedia.MediaSources
-        );
-
-        if (mediaSources.length === 0) {
-          jellyfinMedia = undefined;
-        } else if (
-          // Only re-check 4K when a pattern filtered out one of the sources
-          is4k &&
-          mediaSources.length < jellyfinMedia.MediaSources.length &&
-          !hasJellyfin4kSource(mediaSources)
-        ) {
-          jellyfinMedia = undefined;
-        }
+      if (
+        jellyfinMedia?.MediaSources?.length &&
+        media.mediaType === 'movie' &&
+        !jellyfinTierRemains(
+          jellyfinMedia.MediaSources,
+          getUnignoredJellyfinMediaSources(jellyfinMedia.MediaSources),
+          is4k,
+          this.enable4kMovie
+        )
+      ) {
+        jellyfinMedia = undefined;
       }
 
       if (jellyfinMedia) {
@@ -1332,7 +1354,7 @@ class AvailabilitySync {
         );
 
         for (const season of filteredSeasons) {
-          const seasonExists = await this.seasonExistsInJellyfin(
+          const { exists: seasonExists } = await this.seasonExistsInJellyfin(
             media,
             season.seasonNumber,
             is4k
@@ -1344,9 +1366,8 @@ class AvailabilitySync {
         }
       }
 
-      // With ignored path patterns, the show only exists while some season
-      // Jellyfin lists still has unignored episodes. An empty season list or
-      // a failed lookup keeps it, as on Plex.
+      // The show is only removed when patterns removed its episodes and no
+      // season Jellyfin lists has any left. Anything unverifiable keeps it.
       const activeKey = is4k ? ratingKey4k : ratingKey;
       const jellyfinSeasons = activeKey
         ? (this.jellyfinSeasonsCache[activeKey] ?? [])
@@ -1359,18 +1380,30 @@ class AvailabilitySync {
         hasIgnoredPathPatterns() &&
         jellyfinSeasons.length > 0
       ) {
-        existsInJellyfin = false;
+        let removedByPattern = false;
+        let hasRemaining = false;
 
-        // Unnumbered seasons can't be checked, so they keep the show
         for (const { IndexNumber } of jellyfinSeasons) {
-          if (
-            IndexNumber === undefined ||
-            (await this.seasonExistsInJellyfin(media, IndexNumber, is4k))
-          ) {
-            existsInJellyfin = true;
+          // Unnumbered seasons can't be checked, so they keep the show
+          if (IndexNumber === undefined) {
+            hasRemaining = true;
+            break;
+          }
+
+          const { exists, filtered } = await this.seasonExistsInJellyfin(
+            media,
+            IndexNumber,
+            is4k
+          );
+          removedByPattern ||= filtered;
+
+          if (exists) {
+            hasRemaining = true;
             break;
           }
         }
+
+        existsInJellyfin = hasRemaining || !removedByPattern;
       }
 
       return { existsInJellyfin, seasonsMap };
@@ -1383,7 +1416,7 @@ class AvailabilitySync {
     media: Media,
     seasonNumber: number,
     is4k: boolean
-  ): Promise<boolean> {
+  ): Promise<{ exists: boolean; filtered: boolean }> {
     const ratingKey = media.jellyfinMediaId;
     const ratingKey4k = media.jellyfinMediaId4k;
     const activeKey = is4k ? ratingKey4k : ratingKey;
@@ -1403,7 +1436,7 @@ class AvailabilitySync {
     );
 
     if (!seasonMeta || !activeKey) {
-      return false;
+      return { exists: false, filtered: false };
     }
 
     const cacheKey = `${activeKey}-${seasonMeta.Id}`;
@@ -1411,30 +1444,29 @@ class AvailabilitySync {
 
     if (cacheKey in this.jellyfinEpisodeExistsCache) {
       if (!this.jellyfinEpisodeExistsCache[cacheKey]) {
-        return false;
+        return { exists: false, filtered: false };
       }
 
       if (!hasIgnoredPatterns) {
-        return true;
+        return { exists: true, filtered: false };
       }
     }
 
     try {
-      const episodes = await this.jellyfinClient?.getEpisodes(
+      const episodes = await this.jellyfinClient.getEpisodes(
         activeKey,
         seasonMeta.Id,
         hasIgnoredPatterns ? { includeMediaInfo: true } : undefined
       );
 
-      const hasEpisodes = (episodes?.length ?? 0) > 0;
+      this.jellyfinEpisodeExistsCache[cacheKey] = episodes.length > 0;
 
-      this.jellyfinEpisodeExistsCache[cacheKey] = hasEpisodes;
-
-      if (!hasEpisodes || !hasIgnoredPatterns) {
-        return hasEpisodes;
+      if (episodes.length === 0 || !hasIgnoredPatterns) {
+        return { exists: episodes.length > 0, filtered: false };
       }
 
-      return episodes.some((episode) => {
+      let filtered = false;
+      const exists = episodes.some((episode) => {
         const sources =
           ('MediaSources' in episode ? episode.MediaSources : undefined) ?? [];
 
@@ -1444,21 +1476,24 @@ class AvailabilitySync {
         }
 
         const unignored = getUnignoredJellyfinMediaSources(sources);
+        filtered ||= unignored.length < sources.length;
 
-        // Only re-check 4K when a pattern filtered out one of the sources
-        return is4k && unignored.length < sources.length
-          ? hasJellyfin4kSource(unignored)
-          : unignored.length > 0;
+        return jellyfinTierRemains(sources, unignored, is4k, this.enable4kShow);
       });
+
+      return { exists, filtered };
     } catch (ex) {
+      // If we can't fetch episodes, assume the season exists to avoid
+      // false removal
+      this.jellyfinEpisodeExistsCache[cacheKey] = true;
       logger.debug(
-        `Failed to check ignored paths for Jellyfin season ${seasonNumber} [TMDB ID ${media.tmdbId}].`,
+        `Failed to check Jellyfin season ${seasonNumber} [TMDB ID ${media.tmdbId}].`,
         {
-          errorMessage: (ex as Error).message,
+          errorMessage: ex instanceof Error ? ex.message : String(ex),
           label: 'AvailabilitySync',
         }
       );
-      return true;
+      return { exists: true, filtered: false };
     }
   }
 }
