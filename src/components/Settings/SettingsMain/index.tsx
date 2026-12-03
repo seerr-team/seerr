@@ -670,6 +670,16 @@ const SettingsMain = () => {
                         isClearable
                         isMulti
                         noOptionsMessage={() => null}
+                        // The default check ignores case, but \d and \D differ
+                        isValidNewOption={(input) => {
+                          const trimmed = input.trim();
+                          return (
+                            !!trimmed &&
+                            !(values.ignoredPathPatterns ?? []).includes(
+                              trimmed
+                            )
+                          );
+                        }}
                         className="react-select-container"
                         classNamePrefix="react-select"
                         placeholder={intl.formatMessage(
