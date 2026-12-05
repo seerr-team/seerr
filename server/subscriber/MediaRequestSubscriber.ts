@@ -29,7 +29,7 @@ import type {
   RemoveEvent,
   UpdateEvent,
 } from 'typeorm';
-import { EventSubscriber, Not } from 'typeorm';
+import { EventSubscriber, In, Not } from 'typeorm';
 
 const sanitizeDisplayName = (displayName: string): string => {
   return displayName
@@ -954,10 +954,23 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     if (
       media.mediaType === MediaType.MOVIE &&
       entity.status === MediaRequestStatus.DECLINED &&
-      media[statusKey] !== MediaStatus.DELETED
+      media[statusKey] === MediaStatus.PENDING
     ) {
-      media[statusKey] = MediaStatus.UNKNOWN;
-      await mediaRepository.save(media);
+      const activeCount = await requestRepository.count({
+        where: {
+          media: { id: media.id },
+          status: Not(
+            In([MediaRequestStatus.DECLINED, MediaRequestStatus.COMPLETED])
+          ),
+          is4k: entity.is4k,
+          id: Not(entity.id),
+        },
+      });
+
+      if (activeCount === 0) {
+        media[statusKey] = MediaStatus.UNKNOWN;
+        await mediaRepository.save(media);
+      }
     }
 
     /**
