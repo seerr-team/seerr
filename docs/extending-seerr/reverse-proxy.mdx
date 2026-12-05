@@ -114,6 +114,7 @@ location ^~ /$app {
 
     # Authentication
     sub_filter '/login/plex/loading' '/$app/login/plex/loading';
+    sub_filter 'href="/login"' 'href="/$app/login"';
 
     # Images and assets
     sub_filter '/images/' '/$app/images/';
