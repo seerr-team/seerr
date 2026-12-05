@@ -97,6 +97,12 @@ location ^~ /seerr {
     sub_filter '/images/' '/$app/images/';
     sub_filter '/imageproxy/' '/$app/imageproxy/';
     sub_filter '/avatarproxy/' '/$app/avatarproxy/';
+    sub_filter '/android-' '/$app/android-';
+    sub_filter '/apple-' '/$app/apple-';
+    sub_filter '/favicon' '/$app/favicon';
+    sub_filter '/logo_' '/$app/logo_';
+    sub_filter '/site.webmanifest' '/$app/site.webmanifest';
+}
 ```
 
     </TabItem>
