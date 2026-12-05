@@ -271,7 +271,7 @@ RewriteRule ^/users$ /${APP_PATH}/users [R=302,L]
     SubstituteMaxLineLength 2000K
 
     # HTML and JS update
-    Substitute "s|href=\"(?!https?://)|href=\"/${APP_PATH}|iq"
+    Substitute "s|href=\"(?!#)(?!https?://)|href=\"/${APP_PATH}|iq"
     Substitute "s|src=\"(?!https?://)|src=\"/${APP_PATH}|iq"
     Substitute "s|/api/|/${APP_PATH}/api/|inq"
     Substitute "s|\"/_next/|\"/${APP_PATH}/_next/|inq"
