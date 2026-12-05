@@ -68,14 +68,30 @@ This Nginx subfolder reverse proxy is an unsupported workaround, and only provid
 If you encounter any issues with Seerr while using this workaround, we may ask you to try to reproduce the problem without the Nginx proxy.
 :::
 
+In your http context (outside server) and replace `seerr` with your desired subfolder:
+
+```nginx
+map $host $app {
+    default seerr;
+}
+```
+
 Add the following location block to your existing `nginx.conf` file.
 
 ```nginx
-location ^~ /seerr {
-    set $app 'seerr';
-
-    # Remove /seerr path to pass to the app
-    rewrite ^/seerr/?(.*)$ /$1 break;
+# Seerr
+location ~ ^/(movie|tv|person)/[0-9]+/?$ {
+    return 302 /$app$request_uri;
+}
+location ~ ^/discover/(.*)$ {
+    return 302 /$app$request_uri;
+}
+location ~ ^/requests(/.*)?$ {
+    return 302 /$app$request_uri;
+}
+location ^~ /$app {
+    # Remove subfolder path to pass to the app
+    rewrite ^/$app/?(.*)$ /$1 break;
     proxy_pass http://127.0.0.1:5055; # NO TRAILING SLASH
 
     # Redirect location headers
@@ -83,17 +99,23 @@ location ^~ /seerr {
     proxy_redirect /setup /$app/setup;
     proxy_redirect /login /$app/login;
 
-    # Sub filters to replace hardcoded paths
+    # Sub filters
     proxy_set_header Accept-Encoding "";
     sub_filter_once off;
     sub_filter_types *;
-    sub_filter 'href="/"' 'href="/$app"';
-    sub_filter 'href="/login"' 'href="/$app/login"';
+
+    # Next.js
     sub_filter 'href:"/"' 'href:"/$app"';
     sub_filter '\/_next' '\/$app\/_next';
     sub_filter '/_next' '/$app/_next';
-    sub_filter '/api/v1' '/$app/api/v1';
+
+    # API
+    sub_filter '/api/' '/$app/api/';
+
+    # Authentication
     sub_filter '/login/plex/loading' '/$app/login/plex/loading';
+
+    # Images and assets
     sub_filter '/images/' '/$app/images/';
     sub_filter '/imageproxy/' '/$app/imageproxy/';
     sub_filter '/avatarproxy/' '/$app/avatarproxy/';
@@ -237,30 +259,43 @@ Add the following Location block to your existing Server configuration.
 
 ```apache
 # Seerr
-# We will use "/seerr" as subfolder
-# You can replace it with any that you like
-	<Location /seerr>
-		ProxyPreserveHost On
-		ProxyPass http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
-		ProxyPassReverse http://localhost:5055
-		RequestHeader set Connection ""
+# We will use "/seerr" as subfolder.
+# You CAN'T USE ANY SUBFOLDER equal to what is listed in "RewriteRule"
+# You can replace it with any that you like:
+Define APP_PATH seerr
+Define FQDN <Your Server Domain>
 
-		# Header update, to support subfolder
-		# Please Replace "FQDN" with your domain
-		Header edit location ^/login https://FQDN/seerr/login
-		Header edit location ^/setup https://FQDN/seerr/setup
+# You need enable it: a2enmod rewrite
+RewriteEngine On
+RewriteRule ^/movie/([0-9]+)/?$ /${APP_PATH}/movie/$1 [R=302,L]
+RewriteRule ^/tv/([0-9]+)/?$ /${APP_PATH}/tv/$1 [R=302,L]
+RewriteRule ^/person/([0-9]+)/?$ /${APP_PATH}/person/$1 [R=302,L]
+RewriteRule ^/discover/(.*)$ /${APP_PATH}/discover/$1 [R=302,L]
+RewriteRule ^/requests(/.*)?$ /${APP_PATH}/requests$1 [R=302,L]
+RewriteRule ^/requests$ /${APP_PATH}/requests [R=302,L]
 
-		AddOutputFilterByType INFLATE;SUBSTITUTE text/html application/javascript application/json
-		SubstituteMaxLineLength 2000K
-		# This is HTML and JS update
-		# Please update "/seerr" if needed
-		Substitute "s|href=\"|href=\"/seerr|inq"
-		Substitute "s|src=\"|src=\"/seerr|inq"
-		Substitute "s|/api/|/seerr/api/|inq"
-		Substitute "s|\"/_next/|\"/seerr/_next/|inq"
-		# This is JSON update
-		Substitute "s|\"/avatarproxy/|\"/seerr/avatarproxy/|inq"
-	</Location>
+<Location /${APP_PATH}>
+    ProxyPreserveHost On
+    ProxyPass http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
+    ProxyPassReverse http://localhost:5055
+    RequestHeader set Connection ""
+
+    # Header update, to support subfolder
+    Header edit location ^/login https://${FQDN}/${APP_PATH}/login
+    Header edit location ^/setup https://${FQDN}/${APP_PATH}/setup
+
+    AddOutputFilterByType INFLATE;SUBSTITUTE text/html application/javascript application/json
+    SubstituteMaxLineLength 2000K
+
+    # HTML and JS update
+    Substitute "s|href=\"(?!https?://)|href=\"/${APP_PATH}|inq"
+    Substitute "s|src=\"(?!https?://)|src=\"/${APP_PATH}|inq"
+    Substitute "s|/api/|/${APP_PATH}/api/|inq"
+    Substitute "s|\"/_next/|\"/${APP_PATH}/_next/|inq"
+
+    # JSON update
+    Substitute "s|\"/avatarproxy/|\"/${APP_PATH}/avatarproxy/|inq"
+</Location>
 ```
 
 </TabItem>
