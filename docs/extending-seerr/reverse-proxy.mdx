@@ -68,30 +68,14 @@ This Nginx subfolder reverse proxy is an unsupported workaround, and only provid
 If you encounter any issues with Seerr while using this workaround, we may ask you to try to reproduce the problem without the Nginx proxy.
 :::
 
-In your http context (outside server) and replace `seerr` with your desired subfolder:
-
-```nginx
-map $host $app {
-    default seerr;
-}
-```
-
 Add the following location block to your existing `nginx.conf` file.
 
 ```nginx
-# Seerr
-location ~ ^/(movie|tv|person)/[0-9]+/?$ {
-    return 302 /$app$request_uri;
-}
-location ~ ^/discover/(.*)$ {
-    return 302 /$app$request_uri;
-}
-location ~ ^/requests(/.*)?$ {
-    return 302 /$app$request_uri;
-}
-location ^~ /$app {
-    # Remove subfolder path to pass to the app
-    rewrite ^/$app/?(.*)$ /$1 break;
+location ^~ /seerr {
+    set $app 'seerr';
+
+    # Remove /seerr path to pass to the app
+    rewrite ^/seerr/?(.*)$ /$1 break;
     proxy_pass http://127.0.0.1:5055; # NO TRAILING SLASH
 
     # Redirect location headers
@@ -99,33 +83,20 @@ location ^~ /$app {
     proxy_redirect /setup /$app/setup;
     proxy_redirect /login /$app/login;
 
-    # Sub filters
+    # Sub filters to replace hardcoded paths
     proxy_set_header Accept-Encoding "";
     sub_filter_once off;
     sub_filter_types *;
-
-    # Next.js
+    sub_filter 'href="/"' 'href="/$app"';
+    sub_filter 'href="/login"' 'href="/$app/login"';
     sub_filter 'href:"/"' 'href:"/$app"';
     sub_filter '\/_next' '\/$app\/_next';
     sub_filter '/_next' '/$app/_next';
-
-    # API
-    sub_filter '/api/' '/$app/api/';
-
-    # Authentication
+    sub_filter '/api/v1' '/$app/api/v1';
     sub_filter '/login/plex/loading' '/$app/login/plex/loading';
-    sub_filter 'href="/login"' 'href="/$app/login"';
-
-    # Images and assets
     sub_filter '/images/' '/$app/images/';
     sub_filter '/imageproxy/' '/$app/imageproxy/';
     sub_filter '/avatarproxy/' '/$app/avatarproxy/';
-    sub_filter '/android-' '/$app/android-';
-    sub_filter '/apple-' '/$app/apple-';
-    sub_filter '/favicon' '/$app/favicon';
-    sub_filter '/logo_' '/$app/logo_';
-    sub_filter '/site.webmanifest' '/$app/site.webmanifest';
-}
 ```
 
     </TabItem>
@@ -240,10 +211,10 @@ Add the following Location block to your existing Server configuration.
 
 ```apache
 # Seerr
-		ProxyPreserveHost On
-		ProxyPass / http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
-		ProxyPassReverse http://localhost:5055 /
-		RequestHeader set Connection ""
+    ProxyPreserveHost On
+    ProxyPass / http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
+    ProxyPassReverse http://localhost:5055 /
+    RequestHeader set Connection ""
 ```
 
 </TabItem>
