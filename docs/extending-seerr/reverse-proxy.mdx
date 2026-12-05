@@ -251,6 +251,10 @@ RewriteRule ^/person/([0-9]+)/?$ /${APP_PATH}/person/$1 [R=302,L]
 RewriteRule ^/discover/(.*)$ /${APP_PATH}/discover/$1 [R=302,L]
 RewriteRule ^/requests(/.*)?$ /${APP_PATH}/requests$1 [R=302,L]
 RewriteRule ^/requests$ /${APP_PATH}/requests [R=302,L]
+RewriteRule ^/profile(/.*)?$ /${APP_PATH}/profile$1 [R=302,L]
+RewriteRule ^/profile$ /${APP_PATH}/profile [R=302,L]
+RewriteRule ^/users(/.*)?$ /${APP_PATH}/users$1 [R=302,L]
+RewriteRule ^/users$ /${APP_PATH}/users [R=302,L]
 
 <Location /${APP_PATH}>
     ProxyPreserveHost On
@@ -266,7 +270,7 @@ RewriteRule ^/requests$ /${APP_PATH}/requests [R=302,L]
     SubstituteMaxLineLength 2000K
 
     # HTML and JS update
-    Substitute "s|href=\"(?!https?://)|href=\"/${APP_PATH}|iq"
+    Substitute "s|href=\"(?!https?://|#)|href=\"/${APP_PATH}|iq"
     Substitute "s|src=\"(?!https?://)|src=\"/${APP_PATH}|iq"
     Substitute "s|/api/|/${APP_PATH}/api/|inq"
     Substitute "s|\"/_next/|\"/${APP_PATH}/_next/|inq"
