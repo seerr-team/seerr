@@ -239,6 +239,7 @@ Add the following Location block to your existing Server configuration.
 # Seerr
 # We will use "/seerr" as subfolder.
 # You CAN'T USE ANY SUBFOLDER equal to what is listed in "RewriteRule"
+# The RewriteRule lines apply to every request on this host. If other applications on this host use these root paths, move Seerr to a dedicated VirtualHost.
 # You can replace it with any that you like:
 Define APP_PATH seerr
 Define FQDN example.com
