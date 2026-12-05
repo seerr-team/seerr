@@ -256,6 +256,10 @@ RewriteRule ^/profile(/.*)?$ /${APP_PATH}/profile$1 [R=302,L]
 RewriteRule ^/profile$ /${APP_PATH}/profile [R=302,L]
 RewriteRule ^/users(/.*)?$ /${APP_PATH}/users$1 [R=302,L]
 RewriteRule ^/users$ /${APP_PATH}/users [R=302,L]
+RewriteRule ^/issues(/.*)?$ /${APP_PATH}/issues$1 [R=302,L]
+RewriteRule ^/issues$ /${APP_PATH}/issues [R=302,L]
+RewriteRule ^/blocklist(/.*)?$ /${APP_PATH}/blocklist$1 [R=302,L]
+RewriteRule ^/blocklist$ /${APP_PATH}/blocklist [R=302,L]
 
 <Location /${APP_PATH}>
     ProxyPreserveHost On
