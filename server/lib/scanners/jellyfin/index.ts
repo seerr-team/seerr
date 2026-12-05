@@ -24,6 +24,12 @@ import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { getHostname } from '@server/utils/getHostname';
+import {
+  getJellyfinFilePaths,
+  getUnignoredJellyfinMediaSources,
+  hasIgnoredPathPatterns,
+  isPathIgnored,
+} from '@server/utils/mediaFilter';
 import { uniqWith } from 'lodash';
 
 interface JellyfinSyncStatus extends StatusBase {
@@ -100,15 +106,25 @@ class JellyfinScanner
       }
       const episodes = await this.jfClient.getEpisodes(
         jellyfinitem.Id,
-        season.Id
+        season.Id,
+        hasIgnoredPathPatterns() ? { includeMediaInfo: true } : undefined
       );
-      if (!episodes[0]) {
+      // Skip episodes whose files are all ignored, as Plex does for HAMA
+      const episode = episodes.find(
+        (ep) =>
+          !isPathIgnored(
+            getJellyfinFilePaths(
+              'MediaSources' in ep ? ep.MediaSources : undefined
+            )
+          )
+      );
+      if (!episode) {
         this.log('No episode found for anidb movie', 'debug', {
           jellyfinitem,
         });
         return null;
       }
-      metadata = await this.jfClient.getItemData(episodes[0].Id);
+      metadata = await this.jfClient.getItemData(episode.Id);
       if (!metadata) {
         this.log('No metadata found for anidb movie', 'debug', {
           jellyfinitem,
@@ -127,7 +143,20 @@ class JellyfinScanner
 
       const { tmdbId, imdbId, metadata } = extracted;
 
-      const has4k = metadata.MediaSources?.some((MediaSource) => {
+      const filteredSources = getUnignoredJellyfinMediaSources(
+        metadata.MediaSources
+      );
+
+      if (filteredSources.length === 0) {
+        if (metadata.MediaSources?.length) {
+          this.log(
+            `Skipping movie ${metadata.Name} (file path matched ignore pattern)`
+          );
+        }
+        return;
+      }
+
+      const has4k = filteredSources.some((MediaSource) => {
         return MediaSource.MediaStreams.filter(
           (MediaStream) => MediaStream.Type === 'Video'
         ).some((MediaStream) => {
@@ -135,7 +164,7 @@ class JellyfinScanner
         });
       });
 
-      const hasOtherResolution = metadata.MediaSources?.some((MediaSource) => {
+      const hasOtherResolution = filteredSources.some((MediaSource) => {
         return MediaSource.MediaStreams.filter(
           (MediaStream) => MediaStream.Type === 'Video'
         ).some((MediaStream) => {
@@ -288,6 +317,9 @@ class JellyfinScanner
         const filteredSeasons = settings.main.enableSpecialEpisodes
           ? seasons
           : seasons.filter((sn) => sn.season_number !== 0);
+        const hasIgnoredPatterns = hasIgnoredPathPatterns();
+        const needMediaInfo = this.enable4kShow || hasIgnoredPatterns;
+        let hasKeptEpisodes = false;
 
         for (const season of filteredSeasons) {
           const matchedJellyfinSeason = jellyfinSeasons.find((md) => {
@@ -310,47 +342,41 @@ class JellyfinScanner
             let totalStandard = 0;
             let total4k = 0;
 
-            if (!this.enable4kShow) {
-              const episodes = await this.jfClient.getEpisodes(
-                Id,
-                matchedJellyfinSeason.Id
-              );
+            const allEpisodes = await this.jfClient.getEpisodes(
+              Id,
+              matchedJellyfinSeason.Id,
+              needMediaInfo ? { includeMediaInfo: true } : undefined
+            );
 
-              for (const episode of episodes) {
-                let episodeCount = 1;
+            const episodes = allEpisodes.filter((episode) => {
+              const paths =
+                'MediaSources' in episode
+                  ? getJellyfinFilePaths(episode.MediaSources)
+                  : [];
+              return !isPathIgnored(paths);
+            });
+            hasKeptEpisodes ||= episodes.length > 0;
 
-                // count number of combined episodes
-                if (
-                  episode.IndexNumber !== undefined &&
-                  episode.IndexNumberEnd !== undefined
-                ) {
-                  episodeCount =
-                    episode.IndexNumberEnd - episode.IndexNumber + 1;
-                }
+            for (const episode of episodes) {
+              let episodeCount = 1;
 
-                totalStandard += episodeCount;
+              if (
+                episode.IndexNumber !== undefined &&
+                episode.IndexNumberEnd !== undefined
+              ) {
+                episodeCount = episode.IndexNumberEnd - episode.IndexNumber + 1;
               }
-            } else {
-              // 4K detection enabled - request media info to check resolution
-              const episodes = await this.jfClient.getEpisodes(
-                Id,
-                matchedJellyfinSeason.Id,
-                { includeMediaInfo: true }
-              );
 
-              for (const episode of episodes) {
-                let episodeCount = 1;
+              if (!this.enable4kShow) {
+                totalStandard += episodeCount;
+              } else {
+                const extEpisode = episode as JellyfinLibraryItemExtended;
 
-                // count number of combined episodes
-                if (
-                  episode.IndexNumber !== undefined &&
-                  episode.IndexNumberEnd !== undefined
-                ) {
-                  episodeCount =
-                    episode.IndexNumberEnd - episode.IndexNumber + 1;
-                }
+                const episodeFilteredSources = getUnignoredJellyfinMediaSources(
+                  extEpisode.MediaSources
+                );
 
-                const has4k = episode.MediaSources?.some((MediaSource) =>
+                const has4k = episodeFilteredSources.some((MediaSource) =>
                   MediaSource.MediaStreams.some(
                     (MediaStream) =>
                       MediaStream.Type === 'Video' &&
@@ -358,7 +384,7 @@ class JellyfinScanner
                   )
                 );
 
-                const hasStandard = episode.MediaSources?.some((MediaSource) =>
+                const hasStandard = episodeFilteredSources.some((MediaSource) =>
                   MediaSource.MediaStreams.some(
                     (MediaStream) =>
                       MediaStream.Type === 'Video' &&
@@ -411,18 +437,30 @@ class JellyfinScanner
           }
         }
 
-        await this.processShow(
-          tvShow.id,
-          tvShow.external_ids?.tvdb_id,
-          processableSeasons,
-          {
-            mediaAddedAt: metadata.DateCreated
-              ? new Date(metadata.DateCreated)
-              : undefined,
-            jellyfinMediaId: Id,
-            title: tvShow.name,
-          }
-        );
+        // Skipping looks at this entry's own files, not the AniDB running total
+        const skipShow =
+          !hasKeptEpisodes &&
+          hasIgnoredPatterns &&
+          (await this.hasOnlyIgnoredFiles(Id, jellyfinSeasons));
+
+        if (skipShow) {
+          this.log(
+            `Skipping show ${tvShow.name} (every file matched an ignore pattern)`
+          );
+        } else {
+          await this.processShow(
+            tvShow.id,
+            tvShow.external_ids?.tvdb_id,
+            processableSeasons,
+            {
+              mediaAddedAt: metadata.DateCreated
+                ? new Date(metadata.DateCreated)
+                : undefined,
+              jellyfinMediaId: Id,
+              title: tvShow.name,
+            }
+          );
+        }
       } else {
         this.log(
           `No information found for the show: ${metadata.Name}`,
@@ -441,6 +479,37 @@ class JellyfinScanner
         { errorMessage: e.message, jellyfinitem }
       );
     }
+  }
+
+  // Whether the show has files and every one of them is ignored. Checks every
+  // season Jellyfin lists, since placeholders can sit in seasons the scan
+  // skips (Agregarr puts TV trailers in Season 00). Episodes without media
+  // source info keep the show.
+  private async hasOnlyIgnoredFiles(
+    seriesId: string,
+    seasons: JellyfinLibraryItem[]
+  ): Promise<boolean> {
+    let hasFiles = false;
+
+    for (const season of seasons) {
+      const episodes = await this.jfClient.getEpisodes(seriesId, season.Id, {
+        includeMediaInfo: true,
+      });
+
+      for (const episode of episodes) {
+        const paths = getJellyfinFilePaths(
+          'MediaSources' in episode ? episode.MediaSources : undefined
+        );
+
+        if (paths.length === 0 || !isPathIgnored(paths)) {
+          return false;
+        }
+
+        hasFiles = true;
+      }
+    }
+
+    return hasFiles;
   }
 
   private async processItem(item: JellyfinLibraryItem): Promise<void> {
