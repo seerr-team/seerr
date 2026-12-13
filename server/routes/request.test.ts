@@ -2541,4 +2541,40 @@ describe('POST /request (tv), TVDB ID backfill', () => {
     });
     assert.strictEqual(updated.tvdbId, null);
   });
+
+  it('does not store the TVDB ID from a request with no seasons left to request', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const media = await getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.TV,
+        tmdbId: 88014,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+        seasons: [
+          new Season({
+            seasonNumber: 1,
+            status: MediaStatus.AVAILABLE,
+            status4k: MediaStatus.UNKNOWN,
+          }),
+        ],
+      })
+    );
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88014,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 202);
+
+    const updated = await getRepository(Media).findOneOrFail({
+      where: { id: media.id },
+    });
+    assert.strictEqual(updated.tvdbId, null);
+  });
 });
