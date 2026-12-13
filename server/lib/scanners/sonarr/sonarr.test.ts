@@ -320,6 +320,20 @@ function configureSonarr(overrides: Partial<SonarrSettings>[] = [{}]): void {
   settings.radarr = [];
 }
 
+// getSeries takes no server argument and is called once per server.
+function queueServerResponses(responses: SonarrSeries[][]): void {
+  let call = 0;
+  getSeriesImpl = async () => responses[call++] ?? [];
+}
+
+// Distinct hostnames, or run()'s uniqWith collapses the two into one server.
+function configureTwoServers(): void {
+  configureSonarr([
+    { id: 0, hostname: 'server-a' },
+    { id: 1, hostname: 'server-b' },
+  ]);
+}
+
 describe('Sonarr Scanner', () => {
   beforeEach(() => {
     getSeriesImpl = async () => [];
@@ -1365,20 +1379,6 @@ describe('Sonarr Scanner', () => {
       );
     }
 
-    // getSeries takes no server argument and is called once per server.
-    function queueServerResponses(responses: SonarrSeries[][]): void {
-      let call = 0;
-      getSeriesImpl = async () => responses[call++] ?? [];
-    }
-
-    // Distinct hostnames, or run()'s uniqWith collapses the two into one server.
-    function configureTwoServers(): void {
-      configureSonarr([
-        { id: 0, hostname: 'server-a' },
-        { id: 1, hostname: 'server-b' },
-      ]);
-    }
-
     function seriesWithEmptySeason(
       id: number,
       titleSlug: string,
@@ -2105,6 +2105,60 @@ describe('Sonarr Scanner', () => {
 
       assert.strictEqual(updated.status, MediaRequestStatus.APPROVED);
       assert.deepStrictEqual(await requestSeasons(2240, [1, 2]), [2]);
+    });
+
+    it('matches a title without a TVDB ID to its series only on the server it was sent to', async () => {
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save([
+        new Media({
+          tmdbId: 2400,
+          tvdbId: 800,
+          mediaType: MediaType.TV,
+          status: MediaStatus.UNKNOWN,
+        }),
+        new Media({
+          tmdbId: 2401,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          serviceId: 1,
+          externalServiceId: 42,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        }),
+      ]);
+
+      configureTwoServers();
+      getTvShowImpl = async ({ tvId }) => fakeTmdbShow(tvId);
+      queueServerResponses([
+        [
+          fakeSonarrSeries({
+            id: 42,
+            tvdbId: 801,
+            seasons: [sonarrSeason(1, true, 0)],
+          }),
+        ],
+        [
+          fakeSonarrSeries({
+            id: 42,
+            tvdbId: 800,
+            seasons: [sonarrSeason(1, true, 10)],
+          }),
+        ],
+      ]);
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const sent = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 2401 },
+      });
+
+      assert.strictEqual(sent.tvdbId, 800);
+      assert.strictEqual(sent.seasons[0].status, MediaStatus.AVAILABLE);
     });
   });
 });

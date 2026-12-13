@@ -21,6 +21,7 @@ import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
+import { IsNull } from 'typeorm';
 
 type SyncStatus = StatusBase & {
   currentServer: SonarrSettings;
@@ -212,7 +213,23 @@ class SonarrScanner
 
     try {
       rows = await mediaRepository.find({
-        where: { tvdbId: sonarrSeries.tvdbId },
+        where: [
+          { tvdbId: sonarrSeries.tvdbId },
+          // a listing sent while another row held its TVDB ID is linked only by server and series ID
+          {
+            mediaType: MediaType.TV,
+            tvdbId: IsNull(),
+            ...(server4k
+              ? {
+                  serviceId4k: this.currentServer.id,
+                  externalServiceId4k: sonarrSeries.id,
+                }
+              : {
+                  serviceId: this.currentServer.id,
+                  externalServiceId: sonarrSeries.id,
+                }),
+          },
+        ],
       });
     } catch (e) {
       (server4k ? this.failed4kTvdbIds : this.failedTvdbIds).add(
