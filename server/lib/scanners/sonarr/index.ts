@@ -334,18 +334,20 @@ class SonarrScanner
             continue;
           }
 
-          media.status = MediaStatus.UNKNOWN;
-          for (const season of media.seasons) {
-            if (season.status === MediaStatus.PROCESSING) {
-              season.status = MediaStatus.UNKNOWN;
+          if (!this.hasFailedRequest(media, false)) {
+            media.status = MediaStatus.UNKNOWN;
+            for (const season of media.seasons) {
+              if (season.status === MediaStatus.PROCESSING) {
+                season.status = MediaStatus.UNKNOWN;
+              }
             }
+            await mediaRepository.save(media);
+            this.log(
+              `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
+              'info'
+            );
           }
-          await mediaRepository.save(media);
           await this.declineOrphanedRequests(media, false);
-          this.log(
-            `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
-            'info'
-          );
         }
       }
     } else {
@@ -367,18 +369,20 @@ class SonarrScanner
             continue;
           }
 
-          media.status4k = MediaStatus.UNKNOWN;
-          for (const season of media.seasons) {
-            if (season.status4k === MediaStatus.PROCESSING) {
-              season.status4k = MediaStatus.UNKNOWN;
+          if (!this.hasFailedRequest(media, true)) {
+            media.status4k = MediaStatus.UNKNOWN;
+            for (const season of media.seasons) {
+              if (season.status4k === MediaStatus.PROCESSING) {
+                season.status4k = MediaStatus.UNKNOWN;
+              }
             }
+            await mediaRepository.save(media);
+            this.log(
+              `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
+              'info'
+            );
           }
-          await mediaRepository.save(media);
           await this.declineOrphanedRequests(media, true);
-          this.log(
-            `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
-            'info'
-          );
         }
       }
     } else if (this.enable4kShow) {

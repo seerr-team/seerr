@@ -1145,6 +1145,9 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     const pending = await seedRequest(MediaRequestStatus.PENDING, {
       serverId: 999,
     });
+    await getRepository(Media).update(pending.media.id, {
+      status: MediaStatus.PENDING,
+    });
     const admin = await loginAs('admin@seerr.dev', 'test1234');
 
     const res = await admin.post(`/request/${pending.id}/approve`);
@@ -1158,7 +1161,7 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     const media = await getRepository(Media).findOneOrFail({
       where: { id: pending.media.id },
     });
-    assert.strictEqual(media.status, MediaStatus.UNKNOWN);
+    assert.strictEqual(media.status, MediaStatus.PROCESSING);
 
     assert.ok(failedNotificationSent());
   });
@@ -1425,6 +1428,56 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     assert.strictEqual(persisted.status, MediaRequestStatus.FAILED);
 
     assert.ok(failedNotificationSent());
+  });
+
+  it('keeps a series with a failed request requested when another request is declined', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const failing = await seedPendingTvRequest(MediaRequestStatus.PENDING, {
+      serverId: 0,
+    });
+    await getRepository(Media).update(failing.media.id, {
+      status: MediaStatus.PENDING,
+    });
+    const other = await getRepository(MediaRequest).save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.PENDING,
+        media: failing.media,
+        requestedBy: failing.requestedBy,
+        is4k: false,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 2,
+            status: MediaRequestStatus.PENDING,
+          }),
+        ],
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    assert.strictEqual(
+      (await admin.post(`/request/${failing.id}/approve`)).status,
+      200
+    );
+    assert.strictEqual(
+      (
+        await getRepository(MediaRequest).findOneOrFail({
+          where: { id: failing.id },
+        })
+      ).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(
+      (await admin.post(`/request/${other.id}/decline`)).status,
+      200
+    );
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { id: failing.media.id },
+    });
+    assert.strictEqual(media.status, MediaStatus.PROCESSING);
   });
 
   it('does not fail a movie request without an override when the last Radarr server is deleted (silent skip preserved)', async () => {

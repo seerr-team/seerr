@@ -21,7 +21,7 @@ import { Notification } from '@server/lib/notifications';
 import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { setupTestDb } from '@server/test/db';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 type RepositoryMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
 
@@ -431,6 +431,45 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
       Notification.MEDIA_FAILED
     );
     await assert.doesNotReject(() => storedMedia(media.id));
+  });
+
+  it('marks the title and seasons requested when an approved request fails to send', async () => {
+    tvShow = fakeShow(90009, [{ season_number: 1, air_date: '2020-01-05' }]);
+    stubProviders({ resolveTvdbId: null, sonarrSeries: null });
+
+    const { entity, media } = await seedApprovedRequest(90009, [1]);
+    const requestRepository = getRepository(MediaRequest);
+    await requestRepository.update(entity.id, {
+      status: MediaRequestStatus.PENDING,
+    });
+    await getRepository(SeasonRequest).update(
+      entity.seasons.map((season) => season.id),
+      { status: MediaRequestStatus.PENDING }
+    );
+
+    const pending = await requestRepository.findOneOrFail({
+      where: { id: entity.id },
+      relations: { media: true, seasons: true, requestedBy: true },
+    });
+    pending.status = MediaRequestStatus.APPROVED;
+    await requestRepository.save(pending);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(
+      (await storedMedia(media.id)).status,
+      MediaStatus.PROCESSING
+    );
+
+    const seasons = await getRepository(SeasonRequest).findBy({
+      id: In(entity.seasons.map((season) => season.id)),
+    });
+    assert.deepStrictEqual(
+      seasons.map((season) => season.status),
+      [MediaRequestStatus.APPROVED]
+    );
   });
 });
 
