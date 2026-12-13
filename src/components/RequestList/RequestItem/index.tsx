@@ -474,6 +474,7 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
         show={showOverrideFlow}
         requestId={requestData.id}
         tmdbId={requestData.media.tmdbId}
+        numberingTvdbId={requestData.numberingTvdbId}
         seasonNumbers={requestData.seasons.map((season) => season.seasonNumber)}
         subTitle={isMovie(title) ? title.title : title.name}
         backdrop={

@@ -18,7 +18,8 @@ import type {
 } from '@server/lib/scanners/baseScanner';
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 type SyncStatus = StatusBase & {
@@ -215,17 +216,39 @@ class SonarrScanner
       const tmdbId = tvShow.id;
       this.tmdbIdsByTvdbId.set(sonarrSeries.tvdbId, tmdbId);
       (server4k ? this.scanned4kTmdbIds : this.scannedTmdbIds).add(tmdbId);
-      const metadataProvider = tvShow.keywords.results.some(
+      const providerType = tvShow.keywords.results.some(
         (keyword: TmdbKeyword) => keyword.id === ANIME_KEYWORD_ID
       )
-        ? await getMetadataProvider('anime')
-        : await getMetadataProvider('tv');
+        ? 'anime'
+        : 'tv';
+      const metadataProvider = await getMetadataProvider(providerType);
+      const settings = getSettings();
+
+      // getMetadataProvider falls back to TheMovieDb when TheTVDB can't be reached
+      let tvdbSeasons: boolean | null =
+        settings.metadataSettings[providerType] === MetadataProviderType.TVDB
+          ? null
+          : false;
 
       if (!(metadataProvider instanceof TheMovieDb)) {
-        tvShow = await metadataProvider.getTvShow({ tvId: tmdbId });
+        ({ show: tvShow, tvdbSeasons } =
+          await metadataProvider.getTvShowWithSeasonSource({ tvId: tmdbId }));
       }
 
-      const settings = getSettings();
+      if (
+        tvdbSeasons === null &&
+        media?.seasons.some((season) => season.dispatchedSeasonNumber != null)
+      ) {
+        throw new Error(
+          'No TheTVDB season numbering for a show with a season mapping'
+        );
+      }
+
+      const applyMappings = appliesSeasonMappings(
+        tvdbSeasons,
+        tvShow,
+        sonarrSeries.tvdbId
+      );
 
       const filteredSeasons = tvShow.seasons
         .filter(
@@ -233,8 +256,11 @@ class SonarrScanner
         )
         .map((season) => {
           const external =
-            media?.seasons.find((s) => s.seasonNumber === season.season_number)
-              ?.dispatchedSeasonNumber ?? season.season_number;
+            (applyMappings
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const sonarrSeason = sonarrSeries.seasons.find(
             (s) => s.seasonNumber === external
           );

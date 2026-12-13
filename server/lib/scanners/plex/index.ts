@@ -20,7 +20,8 @@ import type {
 } from '@server/lib/scanners/baseScanner';
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 const imdbRegex = new RegExp(/imdb:\/\/(tt[0-9]+)/);
@@ -271,7 +272,10 @@ class PlexScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tvdbSeasons: boolean | null;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -286,19 +290,31 @@ class PlexScanner
       throw new Error('No ID provided');
     }
 
-    const metadataProvider = tvShow.keywords.results.some(
+    const providerType = tvShow.keywords.results.some(
       (keyword: TmdbKeyword) => keyword.id === ANIME_KEYWORD_ID
     )
-      ? await getMetadataProvider('anime')
-      : await getMetadataProvider('tv');
+      ? 'anime'
+      : 'tv';
+    const metadataProvider = await getMetadataProvider(providerType);
 
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
-        tvId: Number(tmdbId),
-      });
+      const { show, tvdbSeasons } =
+        await metadataProvider.getTvShowWithSeasonSource({
+          tvId: Number(tmdbId),
+        });
+
+      return { tvShow: show, tvdbSeasons };
     }
 
-    return tvShow;
+    // getMetadataProvider falls back to TheMovieDb when TheTVDB can't be reached
+    return {
+      tvShow,
+      tvdbSeasons:
+        getSettings().metadataSettings[providerType] ===
+        MetadataProviderType.TVDB
+          ? null
+          : false,
+    };
   }
 
   private async processPlexShow(plexitem: PlexLibraryItem) {
@@ -325,13 +341,28 @@ class PlexScanner
       await this.processHamaSpecials(metadata, mediaIds.tvdbId);
     }
 
-    const tvShow = await this.getTvShow({
+    const { tvShow, tvdbSeasons } = await this.getTvShow({
       tmdbId: mediaIds.tmdbId,
     });
 
     const seasons = tvShow.seasons;
     const processableSeasons: ProcessableSeason[] = [];
     const media = await this.getExisting(tvShow.id, MediaType.TV);
+
+    if (
+      tvdbSeasons === null &&
+      media?.seasons.some((season) => season.dispatchedSeasonNumber != null)
+    ) {
+      throw new Error(
+        'No TheTVDB season numbering for a show with a season mapping'
+      );
+    }
+
+    const applyMappings = appliesSeasonMappings(
+      tvdbSeasons,
+      tvShow,
+      media?.tvdbId
+    );
 
     const settings = getSettings();
     const filteredSeasons = settings.main.enableSpecialEpisodes
@@ -340,8 +371,10 @@ class PlexScanner
 
     for (const season of filteredSeasons) {
       const external =
-        media?.seasons.find((s) => s.seasonNumber === season.season_number)
-          ?.dispatchedSeasonNumber ?? season.season_number;
+        (applyMappings
+          ? media?.seasons.find((s) => s.seasonNumber === season.season_number)
+              ?.dispatchedSeasonNumber
+          : undefined) ?? season.season_number;
       const matchedPlexSeason = metadata.Children?.Metadata.find(
         (md) => Number(md.index) === external
       );

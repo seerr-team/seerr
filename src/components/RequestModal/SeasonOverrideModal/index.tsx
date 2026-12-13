@@ -26,6 +26,7 @@ const messages = defineMessages('components.RequestModal.SeasonOverrideModal', {
 interface SeasonOverrideModalProps {
   requestId: number;
   tvdbId: number;
+  numberingTvdbId?: number | null;
   seasonNumbers: number[];
   onComplete: () => void;
   onCancel: () => void;
@@ -34,6 +35,7 @@ interface SeasonOverrideModalProps {
 const SeasonOverrideModal = ({
   requestId,
   tvdbId,
+  numberingTvdbId,
   seasonNumbers,
   onComplete,
   onCancel,
@@ -47,10 +49,12 @@ const SeasonOverrideModal = ({
     `/api/v1/service/tvdb/${tvdbId}/seasons`
   );
 
-  // the season guard never checks season 0, so specials need no mapping
-  const mappableSeasons = seasonNumbers.filter(
-    (seasonNumber) => seasonNumber > 0
-  );
+  // seasons listed under the picked series already use its numbering
+  const mappableSeasons =
+    tvdbId === numberingTvdbId
+      ? []
+      : // the season guard never checks season 0, so specials need no mapping
+        seasonNumbers.filter((seasonNumber) => seasonNumber > 0);
 
   const allMapped = mappableSeasons.every(
     (seasonNumber) => overrides[seasonNumber] !== undefined
@@ -107,9 +111,11 @@ const SeasonOverrideModal = ({
       cancelButtonProps={{ disabled: isSubmitting }}
       backgroundClickable={!isSubmitting}
     >
-      <div className="mb-4 text-sm text-gray-300">
-        {intl.formatMessage(messages.description)}
-      </div>
+      {mappableSeasons.length > 0 && (
+        <div className="mb-4 text-sm text-gray-300">
+          {intl.formatMessage(messages.description)}
+        </div>
+      )}
       <div className="space-y-3">
         {mappableSeasons.map((seasonNumber) => (
           <div key={`requested-season-${seasonNumber}`}>

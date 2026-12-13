@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { beforeEach, describe, it } from 'node:test';
 
 import type {
@@ -17,6 +18,7 @@ import type {
   TmdbTvDetails,
   TmdbTvSeasonResult,
 } from '@server/api/themoviedb/interfaces';
+import Tvdb from '@server/api/tvdb';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -30,7 +32,7 @@ import Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
 import availabilitySync from '@server/lib/availabilitySync';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 
 // --- Mock JellyfinAPI ---
@@ -3173,6 +3175,145 @@ describe('AvailabilitySync', () => {
         updated.status,
         MediaStatus.AVAILABLE,
         'Show should stay AVAILABLE when only specials were removed'
+      );
+    });
+  });
+
+  describe('season mappings', () => {
+    // season 8 is mapped to 15, and Sonarr holds files only in the given season
+    async function syncMappedShow(
+      provider: MetadataProviderType,
+      seasonWithFiles: number
+    ) {
+      configureJellyfin();
+      configureSonarr([{ syncEnabled: true }]);
+
+      const mediaRepository = getRepository(Media);
+
+      const media = new Media();
+      media.tmdbId = 1500;
+      media.tvdbId = 7500;
+      media.mediaType = MediaType.TV;
+      media.status = MediaStatus.AVAILABLE;
+      media.externalServiceId = 100;
+      media.seasons = [
+        new Season({
+          seasonNumber: 8,
+          dispatchedSeasonNumber: 15,
+          status: MediaStatus.AVAILABLE,
+          status4k: MediaStatus.UNKNOWN,
+        }),
+      ];
+      await mediaRepository.save(media);
+
+      getSeriesByIdImpl = async (id: number) => {
+        if (id === 100) {
+          return {
+            tvdbId: 7500,
+            id: 100,
+            title: 'Mapped Show',
+            titleSlug: 'mapped-show',
+            monitored: true,
+            statistics: {
+              episodeFileCount: 10,
+              totalEpisodeCount: 10,
+              episodeCount: 10,
+              percentOfEpisodes: 100,
+              sizeOnDisk: 0,
+              seasonCount: 15,
+            },
+            seasons: fakeSonarrSeasons(15, { [seasonWithFiles]: 10 }),
+          } as unknown as SonarrSeries;
+        }
+        throw new Error('404');
+      };
+
+      const settings = getSettings();
+      const previousProvider = settings.metadataSettings.tv;
+      settings.metadataSettings.tv = provider;
+
+      try {
+        await availabilitySync.run();
+      } finally {
+        settings.metadataSettings.tv = previousProvider;
+      }
+
+      const updated = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 1500 },
+        relations: ['seasons'],
+      });
+
+      return updated.seasons.find((s) => s.seasonNumber === 8)?.status;
+    }
+
+    function numberShowByTvdb(
+      t: TestContext,
+      tvdbId = 7500,
+      tvdbSeasons: boolean | null = true
+    ) {
+      t.mock.method(
+        Tvdb,
+        'getInstance',
+        async () =>
+          ({
+            getTvShowWithSeasonSource: async ({ tvId }: { tvId: number }) => ({
+              show: {
+                ...fakeTmdbShow(tvId),
+                external_ids: { tvdb_id: tvdbId },
+              },
+              tvdbSeasons,
+            }),
+          }) as unknown as Tvdb
+      );
+    }
+
+    it('checks a TheTVDB-numbered season by its own number', async (t) => {
+      numberShowByTvdb(t);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 8),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it('removes a TheTVDB-numbered season when only its mapped number has files', async (t) => {
+      numberShowByTvdb(t);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 15),
+        MediaStatus.DELETED
+      );
+    });
+
+    it('checks a season by its mapped number when TheTVDB numbers the show as another series', async (t) => {
+      numberShowByTvdb(t, 7600);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 15),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it("skips a mapped show when TheTVDB can't be read", async (t) => {
+      numberShowByTvdb(t, 7500, null);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 8),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it('checks a TMDB-numbered season by its mapped number', async () => {
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TMDB, 15),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it('removes a TMDB-numbered season when only its own number has files', async () => {
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TMDB, 8),
+        MediaStatus.DELETED
       );
     });
   });

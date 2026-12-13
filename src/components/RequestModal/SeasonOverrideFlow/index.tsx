@@ -13,6 +13,7 @@ interface SeasonOverrideFlowProps {
   show: boolean;
   requestId: number;
   tmdbId: number;
+  numberingTvdbId?: number | null;
   seasonNumbers: number[];
   subTitle: string;
   backdrop?: string;
@@ -24,6 +25,7 @@ const SeasonOverrideFlow = ({
   show,
   requestId,
   tmdbId,
+  numberingTvdbId,
   seasonNumbers,
   subTitle,
   backdrop,
@@ -61,6 +63,7 @@ const SeasonOverrideFlow = ({
         <SeasonOverrideModal
           requestId={requestId}
           tvdbId={tvdbId}
+          numberingTvdbId={numberingTvdbId}
           seasonNumbers={seasonNumbers}
           onComplete={onComplete}
           onCancel={onCancel}
