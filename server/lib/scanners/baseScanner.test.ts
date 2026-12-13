@@ -240,6 +240,35 @@ describe('BaseScanner', () => {
       assert.strictEqual(updated.status, MediaRequestStatus.APPROVED);
     });
 
+    it('keeps a season a failed request covers at resolve time', async () => {
+      const request = await seedInFlightShow(7007);
+      request.status = MediaRequestStatus.FAILED;
+      await getRepository(MediaRequest).save(request);
+
+      await new HarnessScanner(true).scanShow(7007, LIBRARY_HAS_NO_EPISODES);
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 7007 },
+      });
+
+      assert.strictEqual(media.seasons[0].status, MediaStatus.PROCESSING);
+    });
+
+    it('resets a season a failed request has completed at resolve time', async () => {
+      const request = await seedInFlightShow(7008);
+      request.status = MediaRequestStatus.FAILED;
+      request.seasons[0].status = MediaRequestStatus.COMPLETED;
+      await getRepository(MediaRequest).save(request);
+
+      await new HarnessScanner(true).scanShow(7008, LIBRARY_HAS_NO_EPISODES);
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 7008 },
+      });
+
+      assert.strictEqual(media.seasons[0].status, MediaStatus.UNKNOWN);
+    });
+
     it('resets a movie in the loop for a scanner that has not opted in', async () => {
       const mediaRepository = getRepository(Media);
       const requestRepository = getRepository(MediaRequest);
