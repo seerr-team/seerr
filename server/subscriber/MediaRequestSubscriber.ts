@@ -651,10 +651,18 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     isAnime: boolean,
     tvdbId: number
   ): Promise<boolean> {
-    if (tvdbId === series.external_ids.tvdb_id) {
-      return true;
-    }
+    return (
+      tvdbId === series.external_ids.tvdb_id ||
+      (await this.usesProviderNumbering(series, isAnime, tvdbId))
+    );
+  }
 
+  // a request carries TheTVDB's season numbers only when TheTVDB resolves the show to this ID
+  private async usesProviderNumbering(
+    series: TmdbTvDetails,
+    isAnime: boolean,
+    tvdbId: number
+  ): Promise<boolean> {
     if (
       getSettings().metadataSettings[isAnime ? 'anime' : 'tv'] !==
       MetadataProviderType.TVDB
@@ -960,6 +968,12 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         }
 
         const tvdbId = resolvedTvdbId;
+        // mappings translate TMDB's numbering, which a TheTVDB-numbered request doesn't use
+        const applyMappings = !(await this.usesProviderNumbering(
+          series,
+          isAnime,
+          tvdbId
+        ));
 
         // seriesType only controls how Sonarr parses/numbers episodes
         // it is sent in the addSeries payload and must not gate anime routing
@@ -1098,11 +1112,13 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           title: series.name,
           tvdbid: tvdbId,
           seasons: entity.seasons.map((season) =>
-            externalSeasonNumber(
-              media.seasons.find(
-                (s) => s.seasonNumber === season.seasonNumber
-              ) ?? season
-            )
+            applyMappings
+              ? externalSeasonNumber(
+                  media.seasons.find(
+                    (s) => s.seasonNumber === season.seasonNumber
+                  ) ?? season
+                )
+              : season.seasonNumber
           ),
           seasonFolder: sonarrSettings.enableSeasonFolders,
           seriesType,

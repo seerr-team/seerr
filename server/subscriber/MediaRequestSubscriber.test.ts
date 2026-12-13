@@ -815,6 +815,48 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.deepStrictEqual(options.seasons, [15]);
   });
 
+  it('sends a TheTVDB-numbered season unmapped when TheTVDB is the metadata provider', async () => {
+    const settings = getSettings();
+    const previousProvider = settings.metadataSettings.tv;
+    settings.metadataSettings.tv = MetadataProviderType.TVDB;
+
+    try {
+      tvShow = fakeShow(90034, [{ season_number: 8, air_date: '2024-09-24' }]);
+      const addSeries = stubProviders({ resolveTvdbId: 184871 });
+
+      const { entity } = await seedApprovedRequest(90034, [8], undefined, {
+        8: 15,
+      });
+      await run(entity);
+
+      const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+      assert.deepStrictEqual(options.seasons, [8]);
+    } finally {
+      settings.metadataSettings.tv = previousProvider;
+    }
+  });
+
+  it('sends the mapped season for a listing TheTVDB cannot resolve when it is the metadata provider', async () => {
+    const settings = getSettings();
+    const previousProvider = settings.metadataSettings.tv;
+    settings.metadataSettings.tv = MetadataProviderType.TVDB;
+
+    try {
+      tvShow = fakeShow(90035, [{ season_number: 8, air_date: '2024-09-24' }]);
+      const addSeries = stubProviders({ resolveTvdbId: null });
+
+      const { entity } = await seedApprovedRequest(90035, [8], 184871, {
+        8: 15,
+      });
+      await run(entity);
+
+      const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+      assert.deepStrictEqual(options.seasons, [15]);
+    } finally {
+      settings.metadataSettings.tv = previousProvider;
+    }
+  });
+
   it('does not guard shows TMDB already has a TVDB ID for', async () => {
     tvShow = fakeShow(
       90013,

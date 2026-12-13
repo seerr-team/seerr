@@ -342,11 +342,8 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
     tmdbTvShow: TmdbTvDetails,
     tvdbId: ValidTvdbId
   ): Promise<TmdbTvDetails> {
-    const show = {
-      ...tmdbTvShow,
-      external_ids: { ...tmdbTvShow.external_ids, tvdb_id: tvdbId },
-    };
-
+    // without TheTVDB's seasons the show goes back untouched, so a missing TVDB ID
+    // tells callers the season numbers are TMDB's
     try {
       await this.refreshToken();
 
@@ -354,15 +351,19 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       const seasons = this.processSeasons(tvdbData);
 
       if (!seasons.length) {
-        return show;
+        return tmdbTvShow;
       }
 
-      return { ...show, seasons };
+      return {
+        ...tmdbTvShow,
+        external_ids: { ...tmdbTvShow.external_ids, tvdb_id: tvdbId },
+        seasons,
+      };
     } catch (error) {
       logger.error(
         `Failed to enrich TMDB show with TVDB data: ${error.message}`
       );
-      return show;
+      return tmdbTvShow;
     }
   }
 

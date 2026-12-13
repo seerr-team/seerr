@@ -5,6 +5,7 @@ import type {
   TmdbTvDetails,
   TmdbTvSeasonResult,
 } from '@server/api/themoviedb/interfaces';
+import Tvdb from '@server/api/tvdb';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -18,7 +19,7 @@ import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import { sonarrScanner } from '@server/lib/scanners/sonarr';
 import type { SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
 import assert from 'node:assert/strict';
@@ -1735,6 +1736,123 @@ describe('Sonarr Scanner', () => {
       });
 
       assert.strictEqual(updated.status, MediaRequestStatus.COMPLETED);
+    });
+  });
+
+  describe('season mappings under TheTVDB', () => {
+    function seasonEightShow(tmdbId: number): TmdbTvDetails {
+      return fakeTmdbShow(tmdbId, [
+        {
+          id: 8,
+          air_date: '2024-01-01',
+          episode_count: 10,
+          name: 'Season 8',
+          overview: '',
+          season_number: 8,
+        },
+      ]);
+    }
+
+    // Sonarr's season 8 has nothing yet, while season 15 has every file
+    async function scanMappedShow(tmdbId: number, tvdbId: number) {
+      await getRepository(Media).save(
+        new Media({
+          tmdbId,
+          tvdbId,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          seasons: [
+            new Season({
+              seasonNumber: 8,
+              dispatchedSeasonNumber: 15,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      getTvShowImpl = async ({ tvId }) => seasonEightShow(tvId);
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [
+        fakeSonarrSeries({
+          tvdbId,
+          seasons: [sonarrSeason(8, true, 0), sonarrSeason(15, true, 10)],
+        }),
+      ];
+
+      const settings = getSettings();
+      const previousProvider = settings.metadataSettings.tv;
+      settings.metadataSettings.tv = MetadataProviderType.TVDB;
+
+      try {
+        await runWithMockTimers(() => sonarrScanner.run());
+      } finally {
+        settings.metadataSettings.tv = previousProvider;
+      }
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { tmdbId },
+      });
+
+      return media.seasons.find((season) => season.seasonNumber === 8)?.status;
+    }
+
+    it('reads a TheTVDB-numbered season by its own number', async (t) => {
+      t.mock.method(
+        Tvdb,
+        'getInstance',
+        async () =>
+          ({
+            getTvShow: async ({ tvId }: { tvId: number }) => ({
+              ...seasonEightShow(tvId),
+              external_ids: { tvdb_id: 560 },
+            }),
+          }) as unknown as Tvdb
+      );
+
+      assert.strictEqual(
+        await scanMappedShow(2020, 560),
+        MediaStatus.PROCESSING
+      );
+    });
+
+    it('applies a mapping for a title TheTVDB cannot resolve', async (t) => {
+      t.mock.method(
+        Tvdb,
+        'getInstance',
+        async () =>
+          ({
+            getTvShow: async ({ tvId }: { tvId: number }) =>
+              seasonEightShow(tvId),
+          }) as unknown as Tvdb
+      );
+
+      assert.strictEqual(
+        await scanMappedShow(2021, 561),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it('applies a mapping when TheTVDB has no official seasons for the title', async (t) => {
+      const tvdb = new Tvdb();
+      t.mock.method(
+        tvdb as unknown as { refreshToken: () => Promise<void> },
+        'refreshToken',
+        async () => undefined
+      );
+      t.mock.method(tvdb, 'resolveTvdbId', async () => 562);
+      t.mock.method(
+        tvdb as unknown as { fetchTvdbShowData: () => Promise<unknown> },
+        'fetchTvdbShowData',
+        async () => ({ seasons: [], episodes: [] })
+      );
+      t.mock.method(Tvdb, 'getInstance', async () => tvdb);
+
+      assert.strictEqual(
+        await scanMappedShow(2022, 562),
+        MediaStatus.AVAILABLE
+      );
     });
   });
 });

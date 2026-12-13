@@ -215,8 +215,12 @@ class SonarrScanner
         ? await getMetadataProvider('anime')
         : await getMetadataProvider('tv');
 
+      // mappings translate TMDB's numbering, which TheTVDB returns without a TVDB ID
+      let tmdbNumbering = true;
+
       if (!(metadataProvider instanceof TheMovieDb)) {
         tvShow = await metadataProvider.getTvShow({ tvId: tmdbId });
+        tmdbNumbering = !tvShow.external_ids.tvdb_id;
       }
 
       const settings = getSettings();
@@ -227,8 +231,11 @@ class SonarrScanner
         )
         .map((season) => {
           const external =
-            media?.seasons.find((s) => s.seasonNumber === season.season_number)
-              ?.dispatchedSeasonNumber ?? season.season_number;
+            (tmdbNumbering
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const sonarrSeason = sonarrSeries.seasons.find(
             (s) => s.seasonNumber === external
           );

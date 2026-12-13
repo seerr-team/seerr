@@ -265,7 +265,10 @@ class PlexScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tmdbNumbering: boolean;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -286,13 +289,19 @@ class PlexScanner
       ? await getMetadataProvider('anime')
       : await getMetadataProvider('tv');
 
+    // mappings translate TMDB's numbering, which TheTVDB returns without a TVDB ID
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
+      const providerShow = await metadataProvider.getTvShow({
         tvId: Number(tmdbId),
       });
+
+      return {
+        tvShow: providerShow,
+        tmdbNumbering: !providerShow.external_ids.tvdb_id,
+      };
     }
 
-    return tvShow;
+    return { tvShow, tmdbNumbering: true };
   }
 
   private async processPlexShow(plexitem: PlexLibraryItem) {
@@ -319,7 +328,7 @@ class PlexScanner
       await this.processHamaSpecials(metadata, mediaIds.tvdbId);
     }
 
-    const tvShow = await this.getTvShow({
+    const { tvShow, tmdbNumbering } = await this.getTvShow({
       tmdbId: mediaIds.tmdbId,
     });
 
@@ -334,8 +343,10 @@ class PlexScanner
 
     for (const season of filteredSeasons) {
       const external =
-        media?.seasons.find((s) => s.seasonNumber === season.season_number)
-          ?.dispatchedSeasonNumber ?? season.season_number;
+        (tmdbNumbering
+          ? media?.seasons.find((s) => s.seasonNumber === season.season_number)
+              ?.dispatchedSeasonNumber
+          : undefined) ?? season.season_number;
       const matchedPlexSeason = metadata.Children?.Metadata.find(
         (md) => Number(md.index) === external
       );
