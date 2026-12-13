@@ -19,6 +19,7 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 type SyncStatus = StatusBase & {
@@ -221,9 +222,18 @@ class SonarrScanner
         ? await getMetadataProvider('anime')
         : await getMetadataProvider('tv');
 
+      let tvdbSeasons = false;
+
       if (!(metadataProvider instanceof TheMovieDb)) {
-        tvShow = await metadataProvider.getTvShow({ tvId: tmdbId });
+        ({ show: tvShow, tvdbSeasons } =
+          await metadataProvider.getTvShowWithSeasonSource({ tvId: tmdbId }));
       }
+
+      const applyMappings = appliesSeasonMappings(
+        tvdbSeasons,
+        tvShow,
+        sonarrSeries.tvdbId
+      );
 
       const settings = getSettings();
 
@@ -233,8 +243,11 @@ class SonarrScanner
         )
         .map((season) => {
           const external =
-            media?.seasons.find((s) => s.seasonNumber === season.season_number)
-              ?.dispatchedSeasonNumber ?? season.season_number;
+            (applyMappings
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const sonarrSeason = sonarrSeries.seasons.find(
             (s) => s.seasonNumber === external
           );

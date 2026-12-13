@@ -618,11 +618,14 @@ requestRoutes.put<{ requestId: string }>(
             const show = await tmdb.getTvShow({ tvId: request.media.tmdbId });
             tmdbMedia = show;
             if (addedSeasons.length > 0) {
-              const { seasons, tvdbNumbering } = await getProviderSeasons(show);
+              const { seasons, numberingTvdbId } =
+                await getProviderSeasons(show);
 
               if (
-                request.tvdbNumbering != null &&
-                tvdbNumbering !== request.tvdbNumbering
+                (request.tvdbNumbering != null &&
+                  (numberingTvdbId != null) !== request.tvdbNumbering) ||
+                (request.numberingTvdbId != null &&
+                  numberingTvdbId !== request.numberingTvdbId)
               ) {
                 return next({
                   status: 400,

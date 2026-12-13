@@ -21,6 +21,7 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 const imdbRegex = new RegExp(/imdb:\/\/(tt[0-9]+)/);
@@ -271,7 +272,10 @@ class PlexScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tvdbSeasons: boolean;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -293,12 +297,15 @@ class PlexScanner
       : await getMetadataProvider('tv');
 
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
-        tvId: Number(tmdbId),
-      });
+      const { show, tvdbSeasons } =
+        await metadataProvider.getTvShowWithSeasonSource({
+          tvId: Number(tmdbId),
+        });
+
+      return { tvShow: show, tvdbSeasons };
     }
 
-    return tvShow;
+    return { tvShow, tvdbSeasons: false };
   }
 
   private async processPlexShow(plexitem: PlexLibraryItem) {
@@ -325,13 +332,18 @@ class PlexScanner
       await this.processHamaSpecials(metadata, mediaIds.tvdbId);
     }
 
-    const tvShow = await this.getTvShow({
+    const { tvShow, tvdbSeasons } = await this.getTvShow({
       tmdbId: mediaIds.tmdbId,
     });
 
     const seasons = tvShow.seasons;
     const processableSeasons: ProcessableSeason[] = [];
     const media = await this.getExisting(tvShow.id, MediaType.TV);
+    const applyMappings = appliesSeasonMappings(
+      tvdbSeasons,
+      tvShow,
+      media?.tvdbId
+    );
 
     const settings = getSettings();
     const filteredSeasons = settings.main.enableSpecialEpisodes
@@ -340,8 +352,10 @@ class PlexScanner
 
     for (const season of filteredSeasons) {
       const external =
-        media?.seasons.find((s) => s.seasonNumber === season.season_number)
-          ?.dispatchedSeasonNumber ?? season.season_number;
+        (applyMappings
+          ? media?.seasons.find((s) => s.seasonNumber === season.season_number)
+              ?.dispatchedSeasonNumber
+          : undefined) ?? season.season_number;
       const matchedPlexSeason = metadata.Children?.Metadata.find(
         (md) => Number(md.index) === external
       );

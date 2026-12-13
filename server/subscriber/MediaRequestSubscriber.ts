@@ -634,8 +634,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     // season numbers can only be trusted when they came from the series being sent
     if (
       seasonsToCheck.length === 0 ||
-      tvdbId === series.external_ids.tvdb_id ||
-      tvdbId === listedTvdbId
+      tvdbId === (listedTvdbId ?? series.external_ids.tvdb_id)
     ) {
       return true;
     }
@@ -871,12 +870,14 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           getSettings().metadataSettings[isAnime ? 'anime' : 'tv'] ===
             MetadataProviderType.TVDB;
         // TheTVDB lists seasons under TMDB's TVDB ID, else its own match, and serves TMDB's with neither
-        const listedTvdbId = tvdbNumbering
-          ? (series.external_ids.tvdb_id ??
-            (await Tvdb.getInstance()
-              .then((tvdb) => tvdb.resolveTvdbId(series.id))
-              .catch(() => null)))
-          : null;
+        const listedTvdbId =
+          entity.numberingTvdbId ??
+          (tvdbNumbering
+            ? (series.external_ids.tvdb_id ??
+              (await Tvdb.getInstance()
+                .then((tvdb) => tvdb.resolveTvdbId(series.id))
+                .catch(() => null)))
+            : null);
 
         if (
           !(await this.checkSeasonNumbering(
@@ -920,6 +921,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
             tvdbId = storedTvdbId;
           }
         }
+
+        // mappings translate into this series' numbering, which TheTVDB's own seasons of it already use
+        const applyMappings = listedTvdbId !== tvdbId;
 
         // seriesType only controls how Sonarr parses/numbers episodes
         // it is sent in the addSeries payload and must not gate anime routing
@@ -1048,11 +1052,13 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           title: series.name,
           tvdbid: tvdbId,
           seasons: entity.seasons.map((season) =>
-            externalSeasonNumber(
-              media.seasons.find(
-                (s) => s.seasonNumber === season.seasonNumber
-              ) ?? season
-            )
+            applyMappings
+              ? externalSeasonNumber(
+                  media.seasons.find(
+                    (s) => s.seasonNumber === season.seasonNumber
+                  ) ?? season
+                )
+              : season.seasonNumber
           ),
           seasonFolder: sonarrSettings.enableSeasonFolders,
           seriesType,

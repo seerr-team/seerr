@@ -958,6 +958,7 @@ describe('PUT /request/:requestId (season availability)', () => {
     t.mock.method(Tvdb, 'getInstance', async () => ({
       getTvShowWithSeasonSource: async () => ({
         show: {
+          external_ids: { tvdb_id: 184871 },
           seasons: [
             { season_number: 1, episode_count: 10 },
             { season_number: 8, episode_count: 10 },
@@ -1005,6 +1006,41 @@ describe('PUT /request/:requestId (season availability)', () => {
       saved.seasons.map((s) => s.seasonNumber),
       [1]
     );
+  });
+
+  it('refuses to add a season once the numbering series has changed', async (t) => {
+    const requester = await seedUser('demo@seerr.dev');
+    const mediaRequest = await seedTvRequest(requester, [1]);
+    await getRepository(MediaRequest).update(mediaRequest.id, {
+      tvdbNumbering: true,
+      numberingTvdbId: 300001,
+    });
+
+    const { metadataSettings } = getSettings();
+    metadataSettings.tv = MetadataProviderType.TVDB;
+    t.after(() => {
+      metadataSettings.tv = MetadataProviderType.TMDB;
+    });
+    t.mock.method(Tvdb, 'getInstance', async () => ({
+      getTvShowWithSeasonSource: async () => ({
+        show: {
+          external_ids: { tvdb_id: 300002 },
+          seasons: [
+            { season_number: 1, episode_count: 10 },
+            { season_number: 2, episode_count: 10 },
+          ],
+        },
+        tvdbSeasons: true,
+      }),
+    }));
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.put(`/request/${mediaRequest.id}`).send({
+      mediaType: MediaType.TV,
+      seasons: [1, 2],
+    });
+
+    assert.strictEqual(res.status, 400);
   });
 
   it('keeps the seasons it already holds once they are available', async () => {
