@@ -209,18 +209,21 @@ class SonarrScanner
       rows = await mediaRepository.find({
         where: [
           { tvdbId: sonarrSeries.tvdbId },
-          // a listing sent while another row held its TVDB ID is linked only by server and series ID
+          // a listing sent while another row held its TVDB ID is linked only by server, series ID and slug
           {
             mediaType: MediaType.TV,
             tvdbId: IsNull(),
+            // a new server can take a deleted one's ID, so the slug confirms it is the same series
             ...(server4k
               ? {
                   serviceId4k: this.currentServer.id,
                   externalServiceId4k: sonarrSeries.id,
+                  externalServiceSlug4k: sonarrSeries.titleSlug,
                 }
               : {
                   serviceId: this.currentServer.id,
                   externalServiceId: sonarrSeries.id,
+                  externalServiceSlug: sonarrSeries.titleSlug,
                 }),
           },
         ],
