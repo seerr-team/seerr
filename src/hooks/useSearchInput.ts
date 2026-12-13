@@ -93,7 +93,7 @@ const useSearchInput = (): SearchObject => {
   useEffect(() => {
     if (router.query.query !== debouncedValue) {
       // the router has already decoded the query, and decoding again throws on a literal %
-      setSearchValue((router.query.query as string) ?? '');
+      setSearchValue(String(router.query.query ?? ''));
 
       if (!router.pathname.startsWith('/search') && !router.query.query) {
         setIsOpen(false);
