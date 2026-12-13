@@ -695,3 +695,40 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
   });
 });
+
+describe('MediaRequestSubscriber updateParentStatus, blocklisted title', () => {
+  it('keeps a blocklisted title blocklisted when its request fails', async () => {
+    const { entity, media } = await seedApprovedRequest(90032, [1]);
+    await getRepository(Media).update(media.id, {
+      status: MediaStatus.BLOCKLISTED,
+    });
+    entity.status = MediaRequestStatus.FAILED;
+
+    await new MediaRequestSubscriber().updateParentStatus(
+      getRepository(MediaRequest).manager,
+      entity
+    );
+
+    assert.strictEqual(
+      (await storedMedia(media.id)).status,
+      MediaStatus.BLOCKLISTED
+    );
+  });
+
+  it('keeps a blocklisted title blocklisted when its request is approved', async () => {
+    const { entity, media } = await seedApprovedRequest(90033, [1]);
+    await getRepository(Media).update(media.id, {
+      status: MediaStatus.BLOCKLISTED,
+    });
+
+    await new MediaRequestSubscriber().updateParentStatus(
+      getRepository(MediaRequest).manager,
+      entity
+    );
+
+    assert.strictEqual(
+      (await storedMedia(media.id)).status,
+      MediaStatus.BLOCKLISTED
+    );
+  });
+});

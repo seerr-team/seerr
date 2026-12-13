@@ -792,6 +792,20 @@ class BaseScanner<T> {
     );
   }
 
+  protected failedRequestSeasons(media: Media, is4k: boolean): Set<number> {
+    return new Set(
+      (media.requests ?? [])
+        .filter(
+          (request) =>
+            request.is4k === is4k &&
+            request.status === MediaRequestStatus.FAILED
+        )
+        .flatMap((request) =>
+          request.seasons.map((season) => season.seasonNumber)
+        )
+    );
+  }
+
   private async declineRequest(
     media: Media,
     request: MediaRequest,

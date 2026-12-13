@@ -1195,7 +1195,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       // Do not update the status if the item is already partially available or available
       media[statusKey] !== MediaStatus.AVAILABLE &&
       media[statusKey] !== MediaStatus.PARTIALLY_AVAILABLE &&
-      media[statusKey] !== MediaStatus.PROCESSING
+      media[statusKey] !== MediaStatus.PROCESSING &&
+      // blocklisting keeps the requests, and a title stays blocked whatever they do
+      media[statusKey] !== MediaStatus.BLOCKLISTED
     ) {
       media[statusKey] = MediaStatus.PROCESSING;
       await mediaRepository.save(media);

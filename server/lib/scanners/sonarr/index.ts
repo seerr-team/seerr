@@ -325,7 +325,7 @@ class SonarrScanner
     if (this.didScanStandard) {
       const processingShows = await mediaRepository.find({
         where: { mediaType: MediaType.TV, status: MediaStatus.PROCESSING },
-        relations: { seasons: true, requests: true },
+        relations: { seasons: true, requests: { seasons: true } },
       });
 
       for (const media of processingShows) {
@@ -334,14 +334,23 @@ class SonarrScanner
             continue;
           }
 
-          if (!this.hasFailedRequest(media, false)) {
+          const keepTitle = this.hasFailedRequest(media, false);
+          const failedSeasons = this.failedRequestSeasons(media, false);
+
+          if (!keepTitle) {
             media.status = MediaStatus.UNKNOWN;
-            for (const season of media.seasons) {
-              if (season.status === MediaStatus.PROCESSING) {
-                season.status = MediaStatus.UNKNOWN;
-              }
+          }
+          for (const season of media.seasons) {
+            if (
+              season.status === MediaStatus.PROCESSING &&
+              !failedSeasons.has(season.seasonNumber)
+            ) {
+              season.status = MediaStatus.UNKNOWN;
             }
-            await mediaRepository.save(media);
+          }
+          await mediaRepository.save(media);
+
+          if (!keepTitle) {
             this.log(
               `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
               'info'
@@ -360,7 +369,7 @@ class SonarrScanner
     if (this.didScan4k) {
       const processing4kShows = await mediaRepository.find({
         where: { mediaType: MediaType.TV, status4k: MediaStatus.PROCESSING },
-        relations: { seasons: true, requests: true },
+        relations: { seasons: true, requests: { seasons: true } },
       });
 
       for (const media of processing4kShows) {
@@ -369,14 +378,23 @@ class SonarrScanner
             continue;
           }
 
-          if (!this.hasFailedRequest(media, true)) {
+          const keepTitle = this.hasFailedRequest(media, true);
+          const failedSeasons = this.failedRequestSeasons(media, true);
+
+          if (!keepTitle) {
             media.status4k = MediaStatus.UNKNOWN;
-            for (const season of media.seasons) {
-              if (season.status4k === MediaStatus.PROCESSING) {
-                season.status4k = MediaStatus.UNKNOWN;
-              }
+          }
+          for (const season of media.seasons) {
+            if (
+              season.status4k === MediaStatus.PROCESSING &&
+              !failedSeasons.has(season.seasonNumber)
+            ) {
+              season.status4k = MediaStatus.UNKNOWN;
             }
-            await mediaRepository.save(media);
+          }
+          await mediaRepository.save(media);
+
+          if (!keepTitle) {
             this.log(
               `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
               'info'

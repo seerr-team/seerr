@@ -976,7 +976,8 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             </>
                           )}
                           {mSeason?.status === MediaStatus.DELETED &&
-                            request?.status !== MediaRequestStatus.APPROVED && (
+                            request?.status !== MediaRequestStatus.APPROVED &&
+                            request?.status !== MediaRequestStatus.FAILED && (
                               <>
                                 <div className="hidden md:flex">
                                   <Badge badgeType="danger">
@@ -1085,6 +1086,7 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             )}
                           {mSeason4k?.status4k === MediaStatus.DELETED &&
                             request4k?.status !== MediaRequestStatus.APPROVED &&
+                            request4k?.status !== MediaRequestStatus.FAILED &&
                             show4k && (
                               <>
                                 <div className="hidden md:flex">

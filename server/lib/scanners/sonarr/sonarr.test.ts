@@ -823,6 +823,12 @@ describe('Sonarr Scanner', () => {
           media,
           requestedBy,
           is4k: false,
+          seasons: [
+            new SeasonRequest({
+              seasonNumber: 1,
+              status: MediaRequestStatus.FAILED,
+            }),
+          ],
         })
       );
 
@@ -844,6 +850,97 @@ describe('Sonarr Scanner', () => {
         MediaStatus.PROCESSING
       );
       assert.strictEqual(updatedRequest.status, MediaRequestStatus.FAILED);
+    });
+
+    it('frees a season the failed request does not cover when the show is not in Sonarr', async () => {
+      const mediaRepository = getRepository(Media);
+      const requestRepository = getRepository(MediaRequest);
+      const userRepository = getRepository(User);
+
+      const requestedBy = await userRepository.findOneOrFail({
+        where: { id: 1 },
+      });
+
+      const media = await mediaRepository.save(
+        new Media({
+          tmdbId: 2010,
+          tvdbId: 557,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          seasons: [1, 2].map(
+            (seasonNumber) =>
+              new Season({
+                seasonNumber,
+                status: MediaStatus.PROCESSING,
+                status4k: MediaStatus.UNKNOWN,
+              })
+          ),
+        })
+      );
+
+      const settings = getSettings();
+      settings.sonarr = [];
+      settings.radarr = [];
+      const failed = await requestRepository.save(
+        new MediaRequest({
+          type: MediaType.TV,
+          status: MediaRequestStatus.FAILED,
+          media,
+          requestedBy,
+          is4k: false,
+          seasons: [
+            new SeasonRequest({
+              seasonNumber: 1,
+              status: MediaRequestStatus.FAILED,
+            }),
+          ],
+        })
+      );
+      const approved = await requestRepository.save(
+        new MediaRequest({
+          type: MediaType.TV,
+          status: MediaRequestStatus.APPROVED,
+          media,
+          requestedBy,
+          is4k: false,
+          seasons: [
+            new SeasonRequest({
+              seasonNumber: 2,
+              status: MediaRequestStatus.APPROVED,
+            }),
+          ],
+        })
+      );
+
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 999 })];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const updatedMedia = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 2010 },
+      });
+
+      assert.strictEqual(updatedMedia.status, MediaStatus.PROCESSING);
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          updatedMedia.seasons.map((season) => [
+            season.seasonNumber,
+            season.status,
+          ])
+        ),
+        { 1: MediaStatus.PROCESSING, 2: MediaStatus.UNKNOWN }
+      );
+      assert.strictEqual(
+        (await requestRepository.findOneOrFail({ where: { id: failed.id } }))
+          .status,
+        MediaRequestStatus.FAILED
+      );
+      assert.strictEqual(
+        (await requestRepository.findOneOrFail({ where: { id: approved.id } }))
+          .status,
+        MediaRequestStatus.DECLINED
+      );
     });
 
     it('does not decline the request when the show still exists in Sonarr', async () => {
