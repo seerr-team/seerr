@@ -2176,5 +2176,36 @@ describe('Sonarr Scanner', () => {
       assert.strictEqual(stale.tvdbId, null);
       assert.strictEqual(stale.seasons[0].status, MediaStatus.PROCESSING);
     });
+
+    it('does not scan a movie that carries the series TVDB ID as a show', async () => {
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 2501,
+          tvdbId: 810,
+          mediaType: MediaType.MOVIE,
+          status: MediaStatus.PROCESSING,
+        })
+      );
+
+      configureSonarr();
+      getTvShowImpl = async ({ tvId }) => fakeTmdbShow(tvId);
+      getShowByTvdbIdImpl = async () => fakeTmdbShow(2500);
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 810 })];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      assert.strictEqual(
+        await mediaRepository.findOne({
+          where: { tmdbId: 2501, mediaType: MediaType.TV },
+        }),
+        null
+      );
+
+      const show = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 2500, mediaType: MediaType.TV },
+      });
+      assert.strictEqual(show.tvdbId, 810);
+    });
   });
 });

@@ -545,7 +545,7 @@ export class MediaRequest {
   @Column({ type: 'integer', nullable: true })
   public failureReason?: MediaRequestFailureReason | null;
 
-  // cannot live on Media, whose tvdbId is unique and may be held by a sibling
+  // the title takes this only once the season check passes, so a rejected override never steers a scan
   @Column({ type: 'integer', nullable: true })
   public overrideTvdbId?: number | null;
 
