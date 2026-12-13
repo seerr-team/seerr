@@ -884,6 +884,24 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
             await mediaRepository.update(media.id, {
               tvdbId: entity.overrideTvdbId,
             });
+
+            // mappings on other seasons were confirmed against the previous series
+            const staleMappings = media.seasons
+              .filter(
+                (season) =>
+                  season.dispatchedSeasonNumber != null &&
+                  !entity.seasons.some(
+                    (requested) =>
+                      requested.seasonNumber === season.seasonNumber
+                  )
+              )
+              .map((season) => season.id);
+
+            if (staleMappings.length) {
+              await manager
+                .getRepository(Season)
+                .update(staleMappings, { dispatchedSeasonNumber: null });
+            }
           }
         } else if (!media.tvdbId) {
           const storedTvdbId = await this.fillMissingTvdbId(
