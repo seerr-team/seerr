@@ -828,6 +828,63 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.strictEqual(addSeries.callCount(), 1);
     assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
   });
+
+  it("sends the stored TVDB ID ahead of TMDB's and keeps it", async () => {
+    tvShow = fakeShow(
+      90028,
+      [{ season_number: 1, air_date: '2020-01-05' }],
+      184871
+    );
+    const addSeries = stubProviders({
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90028, [1], 184872);
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { tvdbid: number };
+    assert.strictEqual(options.tvdbid, 184872);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184872);
+  });
+
+  it("checks a stored TVDB ID that is not TMDB's", async () => {
+    tvShow = fakeShow(
+      90029,
+      [{ season_number: 8, air_date: '2024-09-24' }],
+      184871
+    );
+    const addSeries = stubProviders({
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90029, [8], 184872);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+  });
+
+  it('replaces the stored TVDB ID with an override', async () => {
+    tvShow = fakeShow(
+      90030,
+      [{ season_number: 1, air_date: '2020-01-05' }],
+      184871
+    );
+    const addSeries = stubProviders({
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90030, [1], 184872);
+    entity.overrideTvdbId = 184873;
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { tvdbid: number };
+    assert.strictEqual(options.tvdbid, 184873);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184873);
+  });
 });
 
 describe('MediaRequestSubscriber updateParentStatus, blocklisted title', () => {
