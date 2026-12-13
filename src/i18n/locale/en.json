@@ -1698,7 +1698,6 @@
   "i18n.resultsperpage": "Display {pageSize} results per page",
   "i18n.retry": "Retry",
   "i18n.retrying": "Retrying…",
-  "i18n.retryunavailable": "Retrying cannot resolve this failure.",
   "i18n.save": "Save Changes",
   "i18n.saving": "Saving…",
   "i18n.settings": "Settings",

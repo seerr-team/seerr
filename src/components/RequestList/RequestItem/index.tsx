@@ -16,7 +16,6 @@ import {
   refreshIntervalHelper,
 } from '@app/utils/refreshIntervalHelper';
 import {
-  canRetryRequest,
   canSearchAnotherListing,
   formatFailureReason,
 } from '@app/utils/requestFailureHelpers';
@@ -714,34 +713,22 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
         <div className="z-10 mt-4 flex w-full flex-col justify-center space-y-2 pl-4 pr-4 xl:mt-0 xl:w-96 xl:items-end xl:pl-0">
           {requestData.status === MediaRequestStatus.FAILED &&
             hasPermission(Permission.MANAGE_REQUESTS) && (
-              <Tooltip
-                content={
-                  canRetryRequest(requestData.failureReason)
-                    ? undefined
-                    : intl.formatMessage(globalMessages.retryunavailable)
-                }
+              <Button
+                className="w-full"
+                buttonType="primary"
+                disabled={isRetrying}
+                onClick={() => retryRequest()}
               >
-                <Button
-                  className="w-full"
-                  buttonType="primary"
-                  disabled={
-                    isRetrying || !canRetryRequest(requestData.failureReason)
-                  }
-                  onClick={() => retryRequest()}
-                >
-                  <ArrowPathIcon
-                    className={isRetrying ? 'animate-spin' : ''}
-                    style={{ animationDirection: 'reverse' }}
-                  />
-                  <span>
-                    {intl.formatMessage(
-                      isRetrying
-                        ? globalMessages.retrying
-                        : globalMessages.retry
-                    )}
-                  </span>
-                </Button>
-              </Tooltip>
+                <ArrowPathIcon
+                  className={isRetrying ? 'animate-spin' : ''}
+                  style={{ animationDirection: 'reverse' }}
+                />
+                <span>
+                  {intl.formatMessage(
+                    isRetrying ? globalMessages.retrying : globalMessages.retry
+                  )}
+                </span>
+              </Button>
             )}
           {requestData.status === MediaRequestStatus.FAILED &&
             canSearchAnotherListing(requestData.failureReason) &&
