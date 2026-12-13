@@ -2122,6 +2122,7 @@ describe('Sonarr Scanner', () => {
           status: MediaStatus.PROCESSING,
           serviceId: 1,
           externalServiceId: 42,
+          externalServiceSlug: 'test-show',
           seasons: [
             new Season({
               seasonNumber: 1,
@@ -2159,6 +2160,47 @@ describe('Sonarr Scanner', () => {
 
       assert.strictEqual(sent.tvdbId, 800);
       assert.strictEqual(sent.seasons[0].status, MediaStatus.AVAILABLE);
+    });
+
+    it('does not match a title without a TVDB ID to another series that reuses its server and series ID', async () => {
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 2402,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          serviceId: 0,
+          externalServiceId: 42,
+          externalServiceSlug: 'old-show',
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      configureSonarr([{ syncEnabled: true }]);
+      getTvShowImpl = async ({ tvId }) => fakeTmdbShow(tvId);
+      getSeriesImpl = async () => [
+        fakeSonarrSeries({
+          id: 42,
+          tvdbId: 999,
+          titleSlug: 'other-show',
+          seasons: [sonarrSeason(1, true, 10)],
+        }),
+      ];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const stale = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 2402 },
+      });
+
+      assert.strictEqual(stale.tvdbId, null);
+      assert.strictEqual(stale.seasons[0].status, MediaStatus.PROCESSING);
     });
   });
 });
