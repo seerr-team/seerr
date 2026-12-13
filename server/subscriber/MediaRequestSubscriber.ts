@@ -38,7 +38,7 @@ import type {
   RemoveEvent,
   UpdateEvent,
 } from 'typeorm';
-import { EventSubscriber, IsNull, Not } from 'typeorm';
+import { EventSubscriber, In, IsNull, Not } from 'typeorm';
 
 const sanitizeDisplayName = (displayName: string): string => {
   return displayName
@@ -1154,14 +1154,25 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     const requestRepository = manager.getRepository(MediaRequest);
 
     if (
-      entity.status === MediaRequestStatus.APPROVED &&
-      // Do not update the status if the item is already partially available or available
-      media[statusKey] !== MediaStatus.AVAILABLE &&
-      media[statusKey] !== MediaStatus.PARTIALLY_AVAILABLE &&
-      media[statusKey] !== MediaStatus.PROCESSING
+      // only approved requests are sent, so a failed one is past approval too
+      entity.status === MediaRequestStatus.APPROVED ||
+      entity.status === MediaRequestStatus.FAILED
     ) {
-      media[statusKey] = MediaStatus.PROCESSING;
-      await mediaRepository.save(media);
+      // checked as it writes, so a blocklist set since the read above is kept
+      await mediaRepository.update(
+        {
+          id: media.id,
+          [statusKey]: Not(
+            In([
+              MediaStatus.AVAILABLE,
+              MediaStatus.PARTIALLY_AVAILABLE,
+              MediaStatus.PROCESSING,
+              MediaStatus.BLOCKLISTED,
+            ])
+          ),
+        },
+        { [statusKey]: MediaStatus.PROCESSING }
+      );
     }
 
     if (
@@ -1252,7 +1263,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     // Approve child seasons if parent is approved
     if (
       media.mediaType === MediaType.TV &&
-      entity.status === MediaRequestStatus.APPROVED
+      (entity.status === MediaRequestStatus.APPROVED ||
+        entity.status === MediaRequestStatus.FAILED)
     ) {
       for (const season of entity.seasons) {
         season.status = MediaRequestStatus.APPROVED;
