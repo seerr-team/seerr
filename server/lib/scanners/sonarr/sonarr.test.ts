@@ -44,6 +44,23 @@ Object.defineProperty(SonarrAPI.prototype, 'getLibrarySeriesByTvdbId', {
   configurable: true,
 });
 
+function sonarrNotFound(): Error {
+  return new Error(
+    '[Sonarr] Failed to retrieve series by ID: Request failed with status code 404'
+  );
+}
+
+let getSeriesByIdImpl: (id: number) => Promise<SonarrSeries> = async () => {
+  throw sonarrNotFound();
+};
+Object.defineProperty(SonarrAPI.prototype, 'getSeriesById', {
+  set() {},
+  get() {
+    return async (id: number) => getSeriesByIdImpl(id);
+  },
+  configurable: true,
+});
+
 function fakeTmdbShow(
   tmdbId: number,
   seasons: TmdbTvSeasonResult[] = [
@@ -304,6 +321,9 @@ describe('Sonarr Scanner', () => {
   beforeEach(() => {
     getSeriesImpl = async () => [];
     getLibrarySeriesByTvdbIdImpl = async () => [];
+    getSeriesByIdImpl = async () => {
+      throw sonarrNotFound();
+    };
     getShowByTvdbIdImpl = async () => fakeTmdbShow(1);
     getTvShowImpl = async () => fakeTmdbShow(1);
   });
@@ -659,6 +679,92 @@ describe('Sonarr Scanner', () => {
         where: { tmdbId: 1020 },
       });
       assert.strictEqual(updated.status, MediaStatus.PROCESSING);
+    });
+
+    describe('shows without a tvdbId linked to a Sonarr series', () => {
+      async function seedLinkedShow(
+        tmdbId: number,
+        seriesId: number,
+        serviceId = 0
+      ) {
+        await getRepository(Media).save(
+          new Media({
+            tmdbId,
+            mediaType: MediaType.TV,
+            status: MediaStatus.PROCESSING,
+            serviceId,
+            externalServiceId: seriesId,
+            seasons: [
+              new Season({
+                seasonNumber: 1,
+                status: MediaStatus.PROCESSING,
+                status4k: MediaStatus.UNKNOWN,
+              }),
+            ],
+          })
+        );
+      }
+
+      async function statusOf(tmdbId: number) {
+        const media = await getRepository(Media).findOneOrFail({
+          where: { tmdbId },
+        });
+
+        return [media.status, media.seasons[0].status];
+      }
+
+      it('resets a show whose series its server no longer returns', async () => {
+        await seedLinkedShow(1030, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1030), [
+          MediaStatus.UNKNOWN,
+          MediaStatus.UNKNOWN,
+        ]);
+      });
+
+      it('keeps a show processing while its server returns its series', async () => {
+        await seedLinkedShow(1031, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 42, tvdbId: 999 })];
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1031), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when its series was added after the scan started', async () => {
+        await seedLinkedShow(1032, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+        getSeriesByIdImpl = async (id) => fakeSonarrSeries({ id });
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1032), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when it is linked to a server the scan did not cover', async () => {
+        await seedLinkedShow(1033, 42, 5);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1033), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
     });
   });
 
