@@ -632,11 +632,17 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     tmdbSeason: TmdbTvSeasonResult | undefined,
     tvdbSeason: TvdbOfficialSeason | undefined
   ): boolean {
-    if (!tmdbSeason?.air_date || !tvdbSeason?.year) {
+    if (!tmdbSeason?.air_date || !tvdbSeason?.firstAired) {
       return false;
     }
 
-    return Number(tmdbSeason.air_date.slice(0, 4)) === tvdbSeason.year;
+    // a broadcast after midnight can land a calendar day apart
+    return (
+      Math.abs(
+        Date.parse(tmdbSeason.air_date) - Date.parse(tvdbSeason.firstAired)
+      ) <=
+      24 * 60 * 60 * 1000
+    );
   }
 
   // season numbers can only be trusted when they came from the series being sent

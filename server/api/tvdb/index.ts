@@ -308,14 +308,16 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       .sort((a, b) => a.number - b.number)
       .map((season) => {
         // the season record's own year is null on this endpoint
-        const years = tvdbData.episodes
-          .filter((episode) => episode.seasonNumber === season.number)
-          .map((episode) => Number(episode.aired?.slice(0, 4)))
-          .filter((year) => !!year);
+        const airDates = tvdbData.episodes
+          .filter(
+            (episode) => episode.seasonNumber === season.number && episode.aired
+          )
+          .map((episode) => episode.aired)
+          .sort();
 
         return {
           seasonNumber: season.number,
-          year: years.length ? Math.min(...years) : null,
+          firstAired: airDates[0] ?? null,
         };
       });
   }

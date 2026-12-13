@@ -264,7 +264,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     tvShow = fakeShow(90001, [{ season_number: 1, air_date: '2020-01-05' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90001, [1]);
@@ -284,7 +284,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
         });
         return 184871;
       },
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90006, [1]);
@@ -301,7 +301,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     tvShow = fakeShow(90019, [{ season_number: 8, air_date: '2024-09-24' }]);
     stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90019, [8]);
@@ -322,7 +322,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
         await getRepository(Media).update(mediaId, { tvdbId: 184872 });
         return 184871;
       },
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90007, [1]);
@@ -343,7 +343,10 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
         return 184871;
       },
       officialSeasons: (tvdbId) => [
-        { seasonNumber: 1, year: tvdbId === 184871 ? 2020 : 2017 },
+        {
+          seasonNumber: 1,
+          firstAired: tvdbId === 184871 ? '2020-01-05' : '2017-08-01',
+        },
       ],
     });
 
@@ -363,7 +366,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     const addSeries = stubProviders({
       resolveTvdbId: null,
       sonarrSeries: { tvdbId: 555555 },
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90002, [1]);
@@ -377,7 +380,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     tvShow = fakeShow(90003, [{ season_number: 1, air_date: '2020-01-05' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     await getRepository(Media).save(
@@ -401,7 +404,7 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     tvShow = fakeShow(90005, [{ season_number: 1, air_date: '2020-01-05' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184872,
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity, media } = await seedApprovedRequest(90005, [1]);
@@ -510,8 +513,8 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
       officialSeasons: [
-        { seasonNumber: 1, year: 2020 },
-        { seasonNumber: 2, year: 2021 },
+        { seasonNumber: 1, firstAired: '2020-01-05' },
+        { seasonNumber: 2, firstAired: '2021-01-05' },
       ],
     });
 
@@ -532,7 +535,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     tvShow = fakeShow(90011, [{ season_number: 8, air_date: '2024-09-24' }]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
     });
 
     const { entity } = await seedApprovedRequest(90011, [8]);
@@ -560,7 +563,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
       tvShow = fakeShow(90022, [{ season_number: 8, air_date: '2024-09-24' }]);
       const addSeries = stubProviders({
         resolveTvdbId: 184871,
-        officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+        officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
       });
 
       const { entity } = await seedApprovedRequest(90022, [8]);
@@ -582,7 +585,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
       tvShow = fakeShow(90024, [{ season_number: 8, air_date: '2024-09-24' }]);
       const addSeries = stubProviders({
         resolveTvdbId: null,
-        officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+        officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
       });
 
       const { entity } = await seedApprovedRequest(90024, [8], 184871);
@@ -606,8 +609,8 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
       officialSeasons: [
-        { seasonNumber: 1, year: 2020 },
-        { seasonNumber: 2, year: 2019 },
+        { seasonNumber: 1, firstAired: '2020-01-05' },
+        { seasonNumber: 2, firstAired: '2019-01-05' },
       ],
     });
 
@@ -622,6 +625,36 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.strictEqual(sendNotification.callCount(), 1);
   });
 
+  it('fails the request when a season premiered months apart in the same year', async () => {
+    tvShow = fakeShow(90026, [{ season_number: 1, air_date: '2024-07-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2024-01-10' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90026, [1]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
+  });
+
+  it('dispatches a season whose premieres are one day apart', async () => {
+    tvShow = fakeShow(90027, [{ season_number: 1, air_date: '2020-01-05' }]);
+    const addSeries = stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-06' }],
+    });
+
+    const { entity } = await seedApprovedRequest(90027, [1]);
+    await run(entity);
+
+    assert.strictEqual(addSeries.callCount(), 1);
+  });
+
   it('dispatches a request mixing specials with a matching season', async () => {
     tvShow = fakeShow(90014, [
       { season_number: 0, air_date: '2019-12-25' },
@@ -629,7 +662,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     ]);
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
-      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+      officialSeasons: [{ seasonNumber: 1, firstAired: '2020-01-05' }],
     });
 
     const { entity } = await seedApprovedRequest(90014, [0, 1]);
@@ -718,8 +751,8 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
       officialSeasons: [
-        { seasonNumber: 9, year: 2025 },
-        { seasonNumber: 15, year: 2024 },
+        { seasonNumber: 9, firstAired: '2025-09-02' },
+        { seasonNumber: 15, firstAired: '2024-09-24' },
       ],
     });
 
@@ -745,8 +778,8 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const addSeries = stubProviders({
       resolveTvdbId: 184871,
       officialSeasons: [
-        { seasonNumber: 9, year: 2019 },
-        { seasonNumber: 15, year: 2024 },
+        { seasonNumber: 9, firstAired: '2019-09-02' },
+        { seasonNumber: 15, firstAired: '2024-09-24' },
       ],
     });
 
@@ -789,7 +822,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
       184871
     );
     const addSeries = stubProviders({
-      officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+      officialSeasons: [{ seasonNumber: 8, firstAired: '2017-08-01' }],
     });
 
     const { entity } = await seedApprovedRequest(90013, [8]);

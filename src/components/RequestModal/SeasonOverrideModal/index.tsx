@@ -79,10 +79,10 @@ const SeasonOverrideModal = ({
   };
 
   const seasonLabel = (season: TvdbOfficialSeason) =>
-    season.year
+    season.firstAired
       ? intl.formatMessage(messages.seasonwithyear, {
           seasonNumber: season.seasonNumber,
-          year: season.year,
+          year: season.firstAired.slice(0, 4),
         })
       : intl.formatMessage(messages.season, {
           seasonNumber: season.seasonNumber,
