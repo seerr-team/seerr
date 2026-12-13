@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { beforeEach, describe, it } from 'node:test';
 
 import type {
@@ -3245,21 +3246,46 @@ describe('AvailabilitySync', () => {
       return updated.seasons.find((s) => s.seasonNumber === 8)?.status;
     }
 
-    it('checks a TheTVDB-numbered season by its own number', async (t) => {
+    function numberShowByTvdb(t: TestContext, tvdbId = 7500) {
       t.mock.method(
         Tvdb,
         'getInstance',
         async () =>
           ({
             getTvShowWithSeasonSource: async ({ tvId }: { tvId: number }) => ({
-              show: { ...fakeTmdbShow(tvId), external_ids: { tvdb_id: 7500 } },
+              show: {
+                ...fakeTmdbShow(tvId),
+                external_ids: { tvdb_id: tvdbId },
+              },
               tvdbSeasons: true,
             }),
           }) as unknown as Tvdb
       );
+    }
+
+    it('checks a TheTVDB-numbered season by its own number', async (t) => {
+      numberShowByTvdb(t);
 
       assert.strictEqual(
         await syncMappedShow(MetadataProviderType.TVDB, 8),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it('removes a TheTVDB-numbered season when only its mapped number has files', async (t) => {
+      numberShowByTvdb(t);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 15),
+        MediaStatus.DELETED
+      );
+    });
+
+    it('checks a season by its mapped number when TheTVDB numbers the show as another series', async (t) => {
+      numberShowByTvdb(t, 7600);
+
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TVDB, 15),
         MediaStatus.AVAILABLE
       );
     });
@@ -3268,6 +3294,13 @@ describe('AvailabilitySync', () => {
       assert.strictEqual(
         await syncMappedShow(MetadataProviderType.TMDB, 15),
         MediaStatus.AVAILABLE
+      );
+    });
+
+    it('removes a TMDB-numbered season when only its own number has files', async () => {
+      assert.strictEqual(
+        await syncMappedShow(MetadataProviderType.TMDB, 8),
+        MediaStatus.DELETED
       );
     });
   });
