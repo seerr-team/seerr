@@ -214,7 +214,7 @@ class SonarrScanner
     try {
       rows = await mediaRepository.find({
         where: [
-          { tvdbId: sonarrSeries.tvdbId },
+          { mediaType: MediaType.TV, tvdbId: sonarrSeries.tvdbId },
           // a listing sent while another row held its TVDB ID is linked only by server, series ID and slug
           {
             mediaType: MediaType.TV,
