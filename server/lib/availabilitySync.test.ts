@@ -1285,6 +1285,93 @@ describe('AvailabilitySync', () => {
       );
     });
 
+    it('should mark seasons DELETED when another title has the same externalServiceId on a second standard instance', async () => {
+      configurePlex();
+      configureSonarr([{ syncEnabled: true }, { syncEnabled: true }]);
+
+      const mediaRepository = getRepository(Media);
+
+      // saved first so it syncs first and caches the first instance's series 42
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 3100,
+          tvdbId: 81189,
+          mediaType: MediaType.TV,
+          status: MediaStatus.AVAILABLE,
+          externalServiceId: 42,
+          serviceId: 0,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 3101,
+          tvdbId: 73255,
+          mediaType: MediaType.TV,
+          status: MediaStatus.AVAILABLE,
+          externalServiceId: 42,
+          serviceId: 1,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      // each title probes the first instance and then the second, and only the
+      // first still has a series at 42
+      let sonarrCall = 0;
+      getSeriesByIdImpl = async (id: number) => {
+        sonarrCall += 1;
+        if (id !== 42 || sonarrCall % 2 === 0) {
+          throw new Error('404');
+        }
+        return {
+          tvdbId: 81189,
+          id: 42,
+          title: 'Breaking Bad',
+          titleSlug: 'breaking-bad',
+          monitored: true,
+          statistics: {
+            episodeFileCount: 10,
+            totalEpisodeCount: 10,
+            episodeCount: 10,
+            percentOfEpisodes: 100,
+            sizeOnDisk: 0,
+            seasonCount: 1,
+          },
+          seasons: fakeSonarrSeasons(1, { 1: 10 }),
+        } as unknown as SonarrSeries;
+      };
+
+      await availabilitySync.run();
+
+      const kept = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 3100 },
+        relations: ['seasons'],
+      });
+      const removed = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 3101 },
+        relations: ['seasons'],
+      });
+
+      assert.strictEqual(kept.seasons[0].status, MediaStatus.AVAILABLE);
+      assert.strictEqual(
+        removed.seasons[0].status,
+        MediaStatus.DELETED,
+        "A season deleted from its origin instance must not be kept available by another title's series"
+      );
+    });
+
     it('should assume season exists when getChildrenMetadata fails for episodes (safe fallback)', async () => {
       configurePlex();
       configureSonarr([{ syncEnabled: true }]);
