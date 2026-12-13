@@ -710,8 +710,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     return true;
   }
 
-  // returns the ID the row holds afterwards, which may not be the one found
-  private async storeFoundTvdbId(
+  // returns the ID the row holds afterwards, which may not be the one given
+  private async fillMissingTvdbId(
     manager: EntityManager,
     mediaId: number,
     tvdbId: number
@@ -814,17 +814,16 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
         tmdbLoaded = true;
 
+        // the scanner matches Sonarr series to rows by the stored ID, so it wins over TMDB's
         let tvdbId =
-          entity.overrideTvdbId ?? series.external_ids.tvdb_id ?? media.tvdbId;
-        let foundTvdbId: number | undefined;
+          entity.overrideTvdbId ?? media.tvdbId ?? series.external_ids.tvdb_id;
 
         if (!tvdbId) {
           // TheTVDB being unavailable must not skip the Sonarr fallback
           const tvdb = await Tvdb.getInstance().catch(() => null);
-          foundTvdbId =
+          tvdbId =
             (await tvdb?.resolveTvdbId(media.tmdbId)) ??
             (await sonarr.getSeriesByTmdbId(media.tmdbId))?.tvdbId;
-          tvdbId = foundTvdbId;
         }
 
         if (!tvdbId) {
@@ -879,19 +878,22 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           return false;
         }
 
-        if (entity.overrideTvdbId && !media.tvdbId) {
-          await this.storeFoundTvdbId(manager, media.id, entity.overrideTvdbId);
-        }
-
-        if (foundTvdbId) {
-          const storedTvdbId = await this.storeFoundTvdbId(
+        // written only after the season check, so a rejected request never redirects a scan
+        if (entity.overrideTvdbId) {
+          if (media.tvdbId !== entity.overrideTvdbId) {
+            await mediaRepository.update(media.id, {
+              tvdbId: entity.overrideTvdbId,
+            });
+          }
+        } else if (!media.tvdbId) {
+          const storedTvdbId = await this.fillMissingTvdbId(
             manager,
             media.id,
-            foundTvdbId
+            tvdbId
           );
 
           // a request created meanwhile can store its own ID first
-          if (storedTvdbId && storedTvdbId !== foundTvdbId) {
+          if (storedTvdbId && storedTvdbId !== tvdbId) {
             if (
               !(await this.checkSeasonNumbering(
                 entity,
@@ -911,12 +913,6 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         // mappings translate into this series' numbering, which TheTVDB's own seasons of it already use
         const applyMappings = listedTvdbId !== tvdbId;
-
-        // the Sonarr scanner finds rows by TVDB ID, so only a request whose
-        // seasons check out may give its row this ID
-        if (media.tvdbId !== tvdbId) {
-          await mediaRepository.update(media.id, { tvdbId });
-        }
 
         // seriesType only controls how Sonarr parses/numbers episodes
         // it is sent in the addSeries payload and must not gate anime routing
