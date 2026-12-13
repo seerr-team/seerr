@@ -46,7 +46,8 @@ Object.defineProperty(SonarrAPI.prototype, 'getLibrarySeriesByTvdbId', {
 
 function sonarrNotFound(): Error {
   return new Error(
-    '[Sonarr] Failed to retrieve series by ID: Request failed with status code 404'
+    '[Sonarr] Failed to retrieve series by ID: Request failed with status code 404',
+    { cause: { response: { status: 404 } } }
   );
 }
 
@@ -761,6 +762,26 @@ describe('Sonarr Scanner', () => {
         await runWithMockTimers(() => sonarrScanner.run());
 
         assert.deepStrictEqual(await statusOf(1033), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when its server refuses the connection', async () => {
+        await seedLinkedShow(1034, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+        getSeriesByIdImpl = async () => {
+          const refused = new Error('connect ECONNREFUSED 127.0.0.1:4040');
+          throw new Error(
+            `[Sonarr] Failed to retrieve series by ID: ${refused.message}`,
+            { cause: refused }
+          );
+        };
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1034), [
           MediaStatus.PROCESSING,
           MediaStatus.PROCESSING,
         ]);

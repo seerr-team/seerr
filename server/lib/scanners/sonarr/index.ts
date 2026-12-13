@@ -349,7 +349,8 @@ class SonarrScanner
 
       return true;
     } catch (e) {
-      if (e.message.includes('404')) {
+      // a connection error can mention 404 in its address, so only the wrapped response status counts
+      if (e.cause?.response?.status === 404) {
         return false;
       }
 
