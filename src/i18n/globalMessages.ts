@@ -74,7 +74,6 @@ const globalMessages = defineMessages('i18n', {
   specials: 'Specials',
   notificationLocale: 'Notification Language',
   findlisting: 'Find Listing',
-  retryunavailable: 'Retrying cannot resolve this failure.',
   failurereasonunreachable: 'Could not connect to {serviceName}.',
   failurereasondispatch:
     'Could not complete the request through {serviceName}.',

@@ -37,8 +37,3 @@ export const formatFailureReason = (
 export const canSearchAnotherListing = (
   reason?: MediaRequestFailureReason | null
 ): boolean => reason === MediaRequestFailureReason.SEASON_NUMBERING_MISMATCH;
-
-// a numbering mismatch re-runs the same comparison on every attempt
-export const canRetryRequest = (
-  reason?: MediaRequestFailureReason | null
-): boolean => reason !== MediaRequestFailureReason.SEASON_NUMBERING_MISMATCH;
