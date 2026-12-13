@@ -39,6 +39,8 @@ class SonarrScanner
   // media.tvdbId can differ from the tvdbId Sonarr carries the series under.
   private scannedTmdbIds: Set<number> = new Set();
   private scanned4kTmdbIds: Set<number> = new Set();
+  // series IDs repeat across servers, so each is keyed with its server's ID
+  private scannedSeriesIds: Set<string> = new Set();
   // Season numbers keyed on tmdbId, as media.tvdbId can be null. Excludes unmonitored seasons.
   private processingTmdbIds: Map<number, Set<number>> = new Map();
   private processing4kTmdbIds: Map<number, Set<number>> = new Map();
@@ -72,6 +74,7 @@ class SonarrScanner
     this.scanned4kTvdbIds.clear();
     this.scannedTmdbIds.clear();
     this.scanned4kTmdbIds.clear();
+    this.scannedSeriesIds.clear();
     this.processingTmdbIds.clear();
     this.processing4kTmdbIds.clear();
     this.failedTvdbIds.clear();
@@ -190,6 +193,7 @@ class SonarrScanner
     } else {
       this.scannedTvdbIds.add(sonarrSeries.tvdbId);
     }
+    this.scannedSeriesIds.add(`${this.currentServer.id}-${sonarrSeries.id}`);
 
     try {
       const mediaRepository = getRepository(Media);
@@ -325,6 +329,73 @@ class SonarrScanner
     return false;
   }
 
+  private async existsOnServer(
+    serverId: number,
+    seriesId: number,
+    is4k: boolean
+  ): Promise<boolean> {
+    // cleanup only runs once every server of the tier was scanned, so any other server is unconfirmed
+    const server = this.servers.find(
+      (server) =>
+        server.id === serverId &&
+        server.syncEnabled &&
+        (this.enable4kShow && server.is4k) === is4k
+    );
+
+    if (!server) {
+      return true;
+    }
+
+    try {
+      const api = new SonarrAPI({
+        apiKey: server.apiKey,
+        url: SonarrAPI.buildUrl(server, '/api/v3'),
+      });
+      await api.getSeriesById(seriesId);
+
+      return true;
+    } catch (e) {
+      // a connection error can mention 404 in its address, so only the wrapped response status counts
+      if (e.cause?.response?.status === 404) {
+        return false;
+      }
+
+      this.log(
+        `Could not confirm series ${seriesId} against Sonarr server ${server.name}. Skipping cleanup for it.`,
+        'warn',
+        { errorMessage: e.message }
+      );
+      return true;
+    }
+  }
+
+  private async isOrphaned(media: Media, is4k: boolean): Promise<boolean> {
+    if (media.tvdbId) {
+      return (
+        !(is4k ? this.scanned4kTvdbIds : this.scannedTvdbIds).has(
+          media.tvdbId
+        ) &&
+        !(is4k ? this.scanned4kTmdbIds : this.scannedTmdbIds).has(
+          media.tmdbId
+        ) &&
+        !(await this.existsInAnyServer(media.tvdbId, is4k))
+      );
+    }
+
+    // a title sent while another row held its TVDB ID is linked only by server and series ID
+    const serverId = is4k ? media.serviceId4k : media.serviceId;
+    const seriesId = is4k ? media.externalServiceId4k : media.externalServiceId;
+
+    if (serverId == null || seriesId == null) {
+      return false;
+    }
+
+    return (
+      !this.scannedSeriesIds.has(`${serverId}-${seriesId}`) &&
+      !(await this.existsOnServer(serverId, seriesId, is4k))
+    );
+  }
+
   private async cleanupOrphanedShows(): Promise<void> {
     const mediaRepository = getRepository(Media);
 
@@ -334,22 +405,20 @@ class SonarrScanner
       });
 
       for (const processingShow of processingShows) {
-        if (
-          processingShow.tvdbId &&
-          !this.scannedTvdbIds.has(processingShow.tvdbId) &&
-          !this.scannedTmdbIds.has(processingShow.tmdbId)
-        ) {
-          if (await this.existsInAnyServer(processingShow.tvdbId, false)) {
-            continue;
-          }
-
+        if (await this.isOrphaned(processingShow, false)) {
           // re-read after the Sonarr lookup so a status set during it, such as a blocklist, is kept
           const media = await mediaRepository.findOne({
             where: { id: processingShow.id, status: MediaStatus.PROCESSING },
             relations: { seasons: true, requests: { seasons: true } },
           });
 
-          if (!media) {
+          // a series linked during the lookup isn't the one found missing
+          if (
+            !media ||
+            media.tvdbId !== processingShow.tvdbId ||
+            media.serviceId !== processingShow.serviceId ||
+            media.externalServiceId !== processingShow.externalServiceId
+          ) {
             continue;
           }
 
@@ -394,21 +463,18 @@ class SonarrScanner
       });
 
       for (const processingShow of processing4kShows) {
-        if (
-          processingShow.tvdbId &&
-          !this.scanned4kTvdbIds.has(processingShow.tvdbId) &&
-          !this.scanned4kTmdbIds.has(processingShow.tmdbId)
-        ) {
-          if (await this.existsInAnyServer(processingShow.tvdbId, true)) {
-            continue;
-          }
-
+        if (await this.isOrphaned(processingShow, true)) {
           const media = await mediaRepository.findOne({
             where: { id: processingShow.id, status4k: MediaStatus.PROCESSING },
             relations: { seasons: true, requests: { seasons: true } },
           });
 
-          if (!media) {
+          if (
+            !media ||
+            media.tvdbId !== processingShow.tvdbId ||
+            media.serviceId4k !== processingShow.serviceId4k ||
+            media.externalServiceId4k !== processingShow.externalServiceId4k
+          ) {
             continue;
           }
 
