@@ -885,6 +885,44 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     assert.strictEqual(options.tvdbid, 184873);
     assert.strictEqual((await storedMedia(media.id)).tvdbId, 184873);
   });
+
+  it('keeps only the new mapping when an override switches the series', async () => {
+    tvShow = fakeShow(90031, [
+      { season_number: 1, air_date: '2020-01-05' },
+      { season_number: 2, air_date: '2021-01-05' },
+    ]);
+    stubProviders({});
+
+    const { entity, media } = await seedApprovedRequest(90031, [2], 184871, {
+      2: 2,
+    });
+    media.seasons.push(
+      new Season({
+        seasonNumber: 1,
+        dispatchedSeasonNumber: 11,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+      })
+    );
+    await getRepository(Media).save(media);
+    entity.overrideTvdbId = 184872;
+    await run(entity);
+
+    const seasons = await getRepository(Season).find({
+      where: { media: { id: media.id } },
+      order: { seasonNumber: 'ASC' },
+    });
+    assert.deepStrictEqual(
+      seasons.map((season) => [
+        season.seasonNumber,
+        season.dispatchedSeasonNumber,
+      ]),
+      [
+        [1, null],
+        [2, 2],
+      ]
+    );
+  });
 });
 
 describe('MediaRequestSubscriber updateParentStatus, blocklisted title', () => {
