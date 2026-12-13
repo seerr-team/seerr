@@ -750,7 +750,7 @@ class AvailabilitySync {
           }
         }
       } catch (ex) {
-        if (!ex.message.includes('404')) {
+        if (!this.isServarrNotFound(ex)) {
           existsInRadarr = true;
           logger.debug(
             `Failure retrieving the ${is4k ? '4K' : 'non-4K'} movie [TMDB ID ${
@@ -768,6 +768,14 @@ class AvailabilitySync {
     }
 
     return existsInRadarr;
+  }
+
+  // a connection error can mention 404 in its address, so only the wrapped response status counts
+  private isServarrNotFound(ex: unknown): boolean {
+    return (
+      (ex as { cause?: { response?: { status?: number } } })?.cause?.response
+        ?.status === 404
+    );
   }
 
   private async mediaExistsInSonarr(
@@ -816,7 +824,7 @@ class AvailabilitySync {
           }
         }
       } catch (ex) {
-        if (!ex.message.includes('404')) {
+        if (!this.isServarrNotFound(ex)) {
           existsInSonarr = true;
           preventSeasonSearch = true;
           logger.debug(
@@ -1277,19 +1285,17 @@ class AvailabilitySync {
         existsInJellyfin = true;
       }
     } catch (ex) {
-      if (!ex.message.includes('404') && !ex.message.includes('500')) {
-        existsInJellyfin = true;
-        preventSeasonSearch = true;
-        logger.debug(
-          `Failure retrieving the ${is4k ? '4K' : 'non-4K'} ${
-            media.mediaType === 'tv' ? 'show' : 'movie'
-          } [TMDB ID ${media.tmdbId}] from Jellyfin.`,
-          {
-            errorMessage: ex.message,
-            label: 'AvailabilitySync',
-          }
-        );
-      }
+      existsInJellyfin = true;
+      preventSeasonSearch = true;
+      logger.debug(
+        `Failure retrieving the ${is4k ? '4K' : 'non-4K'} ${
+          media.mediaType === 'tv' ? 'show' : 'movie'
+        } [TMDB ID ${media.tmdbId}] from Jellyfin.`,
+        {
+          errorMessage: ex.message,
+          label: 'AvailabilitySync',
+        }
+      );
     }
 
     // Here we check each season in jellyfin for availability
