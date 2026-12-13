@@ -40,7 +40,10 @@ class AvailabilitySync {
   private jellyfinSeasonsCache: Record<string, JellyfinLibraryItem[]>;
   private jellyfinEpisodeExistsCache: Record<string, boolean>;
 
-  private sonarrSeasonsCache: Record<string, SonarrSeason[]>;
+  private sonarrSeasonsCache: Record<
+    string,
+    { tvdbId: number; seasons: SonarrSeason[] }
+  >;
   private radarrServers: RadarrSettings[];
   private sonarrServers: SonarrSettings[];
   private enable4kMovie: boolean;
@@ -803,8 +806,10 @@ class AvailabilitySync {
           const externalServiceId = is4k
             ? media.externalServiceId4k
             : media.externalServiceId;
-          this.sonarrSeasonsCache[`${server.id}-${externalServiceId}`] =
-            sonarr.seasons;
+          this.sonarrSeasonsCache[`${server.id}-${externalServiceId}`] = {
+            tvdbId: sonarr.tvdbId,
+            seasons: sonarr.seasons,
+          };
 
           if (sonarr.statistics.episodeFileCount > 0) {
             existsInSonarr = true;
@@ -869,18 +874,28 @@ class AvailabilitySync {
     for (const server of this.sonarrServers.filter(
       (server) => server.is4k === is4k
     )) {
-      let sonarrSeasons: SonarrSeason[] | undefined;
+      let sonarrSeries: { tvdbId: number; seasons: SonarrSeason[] } | undefined;
 
       if (media.externalServiceId && !is4k) {
-        sonarrSeasons =
+        sonarrSeries =
           this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId}`];
       }
 
       if (media.externalServiceId4k && is4k) {
-        sonarrSeasons =
+        sonarrSeries =
           this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId4k}`];
       }
 
+      // another title can cache a different show under the same server and series ID
+      if (
+        sonarrSeries &&
+        media.tvdbId != null &&
+        sonarrSeries.tvdbId !== media.tvdbId
+      ) {
+        continue;
+      }
+
+      const sonarrSeasons = sonarrSeries?.seasons;
       const seasonIsAvailable = sonarrSeasons?.find(
         ({ seasonNumber, statistics }) =>
           season.seasonNumber === seasonNumber &&
