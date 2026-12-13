@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 
 import TheMovieDb from '@server/api/themoviedb';
@@ -1169,6 +1170,58 @@ describe('POST /request/:requestId/retry', () => {
       ]),
       [[1, 11]]
     );
+  });
+
+  describe('mappings across a series switch', () => {
+    // the last retry picked series 100 and mapped season 1 to 11
+    async function retryMappedRequest(t: TestContext, body: object) {
+      const failed = await seedPendingTvRequest(MediaRequestStatus.FAILED, {
+        overrideTvdbId: 100,
+      });
+      failed.media.seasons = [
+        new Season({
+          seasonNumber: 1,
+          dispatchedSeasonNumber: 11,
+          status: MediaStatus.UNKNOWN,
+          status4k: MediaStatus.UNKNOWN,
+        }),
+      ];
+      await getRepository(Media).save(failed.media);
+      const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+      t.mock.method(
+        MediaRequestSubscriber.prototype,
+        'sendToSonarr',
+        async () => false
+      );
+
+      const res = await admin.post(`/request/${failed.id}/retry`).send(body);
+      assert.strictEqual(res.status, 200);
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { id: failed.media.id },
+      });
+
+      return media.seasons[0].dispatchedSeasonNumber;
+    }
+
+    it('drops a mapping the retry does not supply when it switches the series', async (t) => {
+      assert.strictEqual(await retryMappedRequest(t, { tvdbId: 200 }), null);
+    });
+
+    it('keeps the mapping the retry supplies when it switches the series', async (t) => {
+      assert.strictEqual(
+        await retryMappedRequest(t, {
+          tvdbId: 200,
+          seasonOverrides: [{ seasonNumber: 1, dispatchedSeasonNumber: 12 }],
+        }),
+        12
+      );
+    });
+
+    it('keeps existing mappings when the retry keeps the series', async (t) => {
+      assert.strictEqual(await retryMappedRequest(t, { tvdbId: 100 }), 11);
+    });
   });
 });
 

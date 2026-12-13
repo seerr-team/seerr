@@ -784,27 +784,31 @@ requestRoutes.post<{
           }[];
         };
 
+        const requestedSeasons = request.seasons.map(
+          (season) => season.seasonNumber
+        );
+
+        // an alias is stored against the show, so accepting one for a season
+        // outside this request would affect media nobody asked about
+        if (
+          seasonOverrides?.some(
+            (override) => !requestedSeasons.includes(override.seasonNumber)
+          )
+        ) {
+          return next({
+            status: 400,
+            message: 'Season overrides must refer to seasons in this request.',
+          });
+        }
+
+        // the request's aliases were confirmed against the series it was last sent to
+        const switchesSeries =
+          !!tvdbId &&
+          tvdbId !== (request.overrideTvdbId ?? request.media.tvdbId);
+
         // aliases must land before the status flip, since saving the request is
         // what triggers dispatch
-        if (seasonOverrides?.length) {
-          const requestedSeasons = request.seasons.map(
-            (season) => season.seasonNumber
-          );
-
-          // an alias is stored against the show, so accepting one for a season
-          // outside this request would affect media nobody asked about
-          if (
-            seasonOverrides.some(
-              (override) => !requestedSeasons.includes(override.seasonNumber)
-            )
-          ) {
-            return next({
-              status: 400,
-              message:
-                'Season overrides must refer to seasons in this request.',
-            });
-          }
-
+        if (seasonOverrides?.length || switchesSeries) {
           // a concurrent retry for the same show would otherwise save over these aliases
           await mediaLock.dispatch(
             mediaKey(MediaType.TV, request.media.tmdbId),
@@ -813,7 +817,15 @@ requestRoutes.post<{
                 where: { id: request.media.id },
               });
 
-              for (const override of seasonOverrides) {
+              if (switchesSeries) {
+                for (const season of media.seasons) {
+                  if (requestedSeasons.includes(season.seasonNumber)) {
+                    season.dispatchedSeasonNumber = null;
+                  }
+                }
+              }
+
+              for (const override of seasonOverrides ?? []) {
                 const season = media.seasons.find(
                   (s) => s.seasonNumber === override.seasonNumber
                 );
