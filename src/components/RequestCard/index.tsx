@@ -376,6 +376,7 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
         show={showOverrideFlow}
         requestId={requestData.id}
         tmdbId={requestData.media.tmdbId}
+        numberingTvdbId={requestData.numberingTvdbId}
         seasonNumbers={requestData.seasons.map((season) => season.seasonNumber)}
         subTitle={isMovie(title) ? title.title : title.name}
         backdrop={

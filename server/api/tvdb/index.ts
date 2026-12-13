@@ -31,7 +31,8 @@ interface TvdbConfig {
 
 interface TvShowWithSeasonSource {
   show: TmdbTvDetails;
-  tvdbSeasons: boolean;
+  // null when TheTVDB could not be read
+  tvdbSeasons: boolean | null;
 }
 
 const DEFAULT_CONFIG: TvdbConfig = {
@@ -207,13 +208,13 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
         logger.error(
           `[TVDB] Failed to fetch TV show details: ${error.message}`
         );
-        return { show: tmdbTvShow, tvdbSeasons: false };
+        return { show: tmdbTvShow, tvdbSeasons: null };
       }
     } catch (error) {
       this.handleError('Failed to fetch TV show details', error);
       return {
         show: await this.tmdb.getTvShow({ tvId, language }),
-        tvdbSeasons: false,
+        tvdbSeasons: null,
       };
     }
   }
@@ -384,7 +385,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       logger.error(
         `Failed to enrich TMDB show with TVDB data: ${error.message}`
       );
-      return { show, tvdbSeasons: false };
+      return { show, tvdbSeasons: null };
     }
   }
 

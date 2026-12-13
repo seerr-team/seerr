@@ -959,6 +959,7 @@ describe('PUT /request/:requestId (season availability)', () => {
     t.mock.method(Tvdb, 'getInstance', async () => ({
       getTvShowWithSeasonSource: async () => ({
         show: {
+          external_ids: { tvdb_id: 184871 },
           seasons: [
             { season_number: 1, episode_count: 10 },
             { season_number: 8, episode_count: 10 },
@@ -1006,6 +1007,41 @@ describe('PUT /request/:requestId (season availability)', () => {
       saved.seasons.map((s) => s.seasonNumber),
       [1]
     );
+  });
+
+  it('refuses to add a season once the numbering series has changed', async (t) => {
+    const requester = await seedUser('demo@seerr.dev');
+    const mediaRequest = await seedTvRequest(requester, [1]);
+    await getRepository(MediaRequest).update(mediaRequest.id, {
+      tvdbNumbering: true,
+      numberingTvdbId: 300001,
+    });
+
+    const { metadataSettings } = getSettings();
+    metadataSettings.tv = MetadataProviderType.TVDB;
+    t.after(() => {
+      metadataSettings.tv = MetadataProviderType.TMDB;
+    });
+    t.mock.method(Tvdb, 'getInstance', async () => ({
+      getTvShowWithSeasonSource: async () => ({
+        show: {
+          external_ids: { tvdb_id: 300002 },
+          seasons: [
+            { season_number: 1, episode_count: 10 },
+            { season_number: 2, episode_count: 10 },
+          ],
+        },
+        tvdbSeasons: true,
+      }),
+    }));
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.put(`/request/${mediaRequest.id}`).send({
+      mediaType: MediaType.TV,
+      seasons: [1, 2],
+    });
+
+    assert.strictEqual(res.status, 400);
   });
 
   it('keeps the seasons it already holds once they are available', async () => {
@@ -1722,10 +1758,11 @@ describe('POST /request/:requestId/retry', () => {
   });
 
   describe('mappings across a series switch', () => {
-    // the last retry picked series 100 and mapped season 1 to 11
+    // seasons listed under series 300, and the last retry picked series 100 and mapped season 1 to 11
     async function retryMappedRequest(t: TestContext, body: object) {
       const failed = await seedPendingTvRequest(MediaRequestStatus.FAILED, {
         overrideTvdbId: 100,
+        numberingTvdbId: 300,
       });
       failed.media.seasons = [
         new Season({
@@ -1770,6 +1807,16 @@ describe('POST /request/:requestId/retry', () => {
 
     it('keeps existing mappings when the retry keeps the series', async (t) => {
       assert.strictEqual(await retryMappedRequest(t, { tvdbId: 100 }), 11);
+    });
+
+    it('stores no mapping onto the series the seasons are listed under', async (t) => {
+      assert.strictEqual(
+        await retryMappedRequest(t, {
+          tvdbId: 300,
+          seasonOverrides: [{ seasonNumber: 1, dispatchedSeasonNumber: 12 }],
+        }),
+        null
+      );
     });
   });
 });

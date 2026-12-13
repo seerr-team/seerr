@@ -5,6 +5,7 @@ import type {
   TmdbTvDetails,
   TmdbTvSeasonResult,
 } from '@server/api/themoviedb/interfaces';
+import Tvdb from '@server/api/tvdb';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -18,10 +19,11 @@ import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import { sonarrScanner } from '@server/lib/scanners/sonarr';
 import type { SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { beforeEach, describe, it, mock } from 'node:test';
 
 let getSeriesImpl: () => Promise<SonarrSeries[]> = async () => [];
@@ -1734,6 +1736,113 @@ describe('Sonarr Scanner', () => {
       });
 
       assert.strictEqual(updated.status, MediaRequestStatus.COMPLETED);
+    });
+  });
+
+  describe('season mappings under TheTVDB', () => {
+    function seasonEightShow(tmdbId: number): TmdbTvDetails {
+      return fakeTmdbShow(tmdbId, [
+        {
+          id: 8,
+          air_date: '2024-01-01',
+          episode_count: 10,
+          name: 'Season 8',
+          overview: '',
+          season_number: 8,
+        },
+      ]);
+    }
+
+    // Sonarr's season 8 has nothing yet, while season 15 has every file
+    async function scanMappedShow(
+      t: TestContext,
+      numberingTvdbId: number,
+      tvdbSeasons: boolean | null
+    ) {
+      t.mock.method(
+        Tvdb,
+        'getInstance',
+        async () =>
+          ({
+            getTvShowWithSeasonSource: async ({ tvId }: { tvId: number }) => ({
+              show: {
+                ...seasonEightShow(tvId),
+                external_ids: { tvdb_id: numberingTvdbId },
+              },
+              tvdbSeasons,
+            }),
+          }) as unknown as Tvdb
+      );
+
+      await getRepository(Media).save(
+        new Media({
+          tmdbId: 2020,
+          tvdbId: 560,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          seasons: [
+            new Season({
+              seasonNumber: 8,
+              dispatchedSeasonNumber: 15,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      getTvShowImpl = async ({ tvId }) => seasonEightShow(tvId);
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [
+        fakeSonarrSeries({
+          tvdbId: 560,
+          seasons: [sonarrSeason(8, true, 0), sonarrSeason(15, true, 10)],
+        }),
+      ];
+
+      const settings = getSettings();
+      const previousProvider = settings.metadataSettings.tv;
+      settings.metadataSettings.tv = MetadataProviderType.TVDB;
+
+      try {
+        await runWithMockTimers(() => sonarrScanner.run());
+      } finally {
+        settings.metadataSettings.tv = previousProvider;
+      }
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 2020 },
+      });
+
+      return media.seasons.find((season) => season.seasonNumber === 8)?.status;
+    }
+
+    it('reads a TheTVDB-numbered season by its own number', async (t) => {
+      assert.strictEqual(
+        await scanMappedShow(t, 560, true),
+        MediaStatus.PROCESSING
+      );
+    });
+
+    it('applies a mapping when TheTVDB numbers the title as another series', async (t) => {
+      assert.strictEqual(
+        await scanMappedShow(t, 565, true),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it("applies a mapping when TheTVDB falls back to TMDB's seasons", async (t) => {
+      assert.strictEqual(
+        await scanMappedShow(t, 560, false),
+        MediaStatus.AVAILABLE
+      );
+    });
+
+    it("skips a mapped show when TheTVDB can't be read", async (t) => {
+      assert.strictEqual(
+        await scanMappedShow(t, 560, null),
+        MediaStatus.PROCESSING
+      );
     });
   });
 });

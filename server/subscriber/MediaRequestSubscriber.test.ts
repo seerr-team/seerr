@@ -735,6 +735,7 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
       (await storedRequest(entity.id)).failureReason,
       MediaRequestFailureReason.SEASON_NUMBERING_MISMATCH
     );
+    assert.strictEqual((await storedRequest(entity.id)).tvdbNumbering, false);
     assert.strictEqual(addSeries.callCount(), 0);
     assert.strictEqual(
       sendNotification.calls[0].arguments[2],
@@ -810,6 +811,33 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     await run(entity);
 
     assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('checks a TheTVDB-numbered request against the series its numbers came from', async () => {
+    tvShow = fakeShow(
+      90061,
+      [{ season_number: 2, air_date: '2021-01-05' }],
+      300002
+    );
+    const addSeries = stubProviders({
+      officialSeasons: (tvdbId) => [
+        {
+          seasonNumber: 2,
+          firstAired: tvdbId === 300001 ? '2021-01-05' : '2022-04-01',
+        },
+      ],
+    });
+
+    const { entity } = await seedApprovedRequest(90061, [2]);
+    entity.tvdbNumbering = true;
+    entity.numberingTvdbId = 300001;
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
   });
 
   it('fails the whole request when only one of two seasons matches', async () => {
@@ -1008,6 +1036,52 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
 
     const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
     assert.deepStrictEqual(options.seasons, [15]);
+  });
+
+  it('sends a TheTVDB-numbered season unmapped when TheTVDB is the metadata provider', async (t) => {
+    useTvdbProvider(t);
+    tvShow = fakeShow(90034, [{ season_number: 8, air_date: '2024-09-24' }]);
+    const addSeries = stubProviders({ resolveTvdbId: 184871 });
+
+    const { entity } = await seedApprovedRequest(90034, [8], undefined, {
+      8: 15,
+    });
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+    assert.deepStrictEqual(options.seasons, [8]);
+  });
+
+  it('sends the mapped season for a listing TheTVDB cannot resolve when it is the metadata provider', async (t) => {
+    useTvdbProvider(t);
+    tvShow = fakeShow(90035, [{ season_number: 8, air_date: '2024-09-24' }]);
+    const addSeries = stubProviders({ resolveTvdbId: null });
+
+    const { entity } = await seedApprovedRequest(90035, [8], 184871, {
+      8: 15,
+    });
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+    assert.deepStrictEqual(options.seasons, [15]);
+  });
+
+  it('sends a TheTVDB-numbered season unmapped under the series TMDB lists', async (t) => {
+    useTvdbProvider(t);
+    tvShow = fakeShow(
+      90036,
+      [{ season_number: 8, air_date: '2024-09-24' }],
+      184871
+    );
+    const addSeries = stubProviders({ resolveTvdbId: null });
+
+    const { entity } = await seedApprovedRequest(90036, [8], undefined, {
+      8: 15,
+    });
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { seasons: number[] };
+    assert.deepStrictEqual(options.seasons, [8]);
   });
 
   it('does not guard shows TMDB already has a TVDB ID for', async () => {

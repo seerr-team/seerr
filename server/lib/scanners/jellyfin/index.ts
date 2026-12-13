@@ -23,8 +23,9 @@ import type {
 } from '@server/lib/scanners/baseScanner';
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { getHostname } from '@server/utils/getHostname';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 interface JellyfinSyncStatus extends StatusBase {
@@ -185,7 +186,10 @@ class JellyfinScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tvdbSeasons: boolean | null;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -200,23 +204,36 @@ class JellyfinScanner
       throw new Error('No ID provided');
     }
 
-    const metadataProvider = tvShow.keywords.results.some(
+    const providerType = tvShow.keywords.results.some(
       (keyword: TmdbKeyword) => keyword.id === ANIME_KEYWORD_ID
     )
-      ? await getMetadataProvider('anime')
-      : await getMetadataProvider('tv');
+      ? 'anime'
+      : 'tv';
+    const metadataProvider = await getMetadataProvider(providerType);
 
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
-        tvId: Number(tmdbId),
-      });
+      const { show, tvdbSeasons } =
+        await metadataProvider.getTvShowWithSeasonSource({
+          tvId: Number(tmdbId),
+        });
+
+      return { tvShow: show, tvdbSeasons };
     }
 
-    return tvShow;
+    // getMetadataProvider falls back to TheMovieDb when TheTVDB can't be reached
+    return {
+      tvShow,
+      tvdbSeasons:
+        getSettings().metadataSettings[providerType] ===
+        MetadataProviderType.TVDB
+          ? null
+          : false,
+    };
   }
 
   private async processJellyfinShow(jellyfinitem: JellyfinLibraryItem) {
     let tvShow: TmdbTvScanDetails | TmdbTvDetails | null = null;
+    let tvdbSeasons: boolean | null = false;
 
     try {
       const Id =
@@ -232,11 +249,11 @@ class JellyfinScanner
 
       if (metadata.ProviderIds.Tmdb || metadata.ProviderIds.TheMovieDb) {
         try {
-          tvShow = await this.getTvShow({
+          ({ tvShow, tvdbSeasons } = await this.getTvShow({
             tmdbId: Number(
               metadata.ProviderIds.Tmdb || metadata.ProviderIds.TheMovieDb
             ),
-          });
+          }));
         } catch {
           this.log('Unable to find TMDb ID for this title.', 'debug', {
             jellyfinitem,
@@ -246,9 +263,9 @@ class JellyfinScanner
 
       if (!tvShow && metadata.ProviderIds.Tvdb) {
         try {
-          tvShow = await this.getTvShow({
+          ({ tvShow, tvdbSeasons } = await this.getTvShow({
             tvdbId: Number(metadata.ProviderIds.Tvdb),
-          });
+          }));
         } catch {
           this.log('Unable to find TVDb ID for this title.', 'debug', {
             jellyfinitem,
@@ -284,6 +301,21 @@ class JellyfinScanner
         const jellyfinSeasons = await this.jfClient.getSeasons(Id);
         const media = await this.getExisting(tvShow.id, MediaType.TV);
 
+        if (
+          tvdbSeasons === null &&
+          media?.seasons.some((season) => season.dispatchedSeasonNumber != null)
+        ) {
+          throw new Error(
+            'No TheTVDB season numbering for a show with a season mapping'
+          );
+        }
+
+        const applyMappings = appliesSeasonMappings(
+          tvdbSeasons,
+          tvShow,
+          media?.tvdbId
+        );
+
         const processableSeasons: ProcessableSeason[] = [];
 
         const settings = getSettings();
@@ -293,8 +325,11 @@ class JellyfinScanner
 
         for (const season of filteredSeasons) {
           const external =
-            media?.seasons.find((s) => s.seasonNumber === season.season_number)
-              ?.dispatchedSeasonNumber ?? season.season_number;
+            (applyMappings
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const matchedJellyfinSeason = jellyfinSeasons.find((md) => {
             if (tvdbSeasonFromAnidb) {
               // In AniDB we don't have the concept of seasons,

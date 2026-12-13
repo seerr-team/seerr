@@ -618,11 +618,14 @@ requestRoutes.put<{ requestId: string }>(
             const show = await tmdb.getTvShow({ tvId: request.media.tmdbId });
             tmdbMedia = show;
             if (addedSeasons.length > 0) {
-              const { seasons, tvdbNumbering } = await getProviderSeasons(show);
+              const { seasons, numberingTvdbId } =
+                await getProviderSeasons(show);
 
               if (
-                request.tvdbNumbering != null &&
-                tvdbNumbering !== request.tvdbNumbering
+                (request.tvdbNumbering != null &&
+                  (numberingTvdbId != null) !== request.tvdbNumbering) ||
+                (request.numberingTvdbId != null &&
+                  numberingTvdbId !== request.numberingTvdbId)
               ) {
                 return next({
                   status: 400,
@@ -907,8 +910,14 @@ requestRoutes.post<{
           request.overrideTvdbId = tvdbId;
         }
 
+        // seasons listed under the picked series already use its numbering
+        const mappings =
+          tvdbId && tvdbId === request.numberingTvdbId
+            ? []
+            : (seasonOverrides ?? []);
+
         // saved while still FAILED so the series and its aliases commit together before dispatch
-        if (seasonOverrides?.length || switchesSeries) {
+        if (mappings.length || switchesSeries) {
           // a concurrent retry for the same show would otherwise save over these aliases
           await mediaLock.dispatch(
             mediaKey(MediaType.TV, request.media.tmdbId),
@@ -926,7 +935,7 @@ requestRoutes.post<{
                   }
                 }
 
-                for (const override of seasonOverrides ?? []) {
+                for (const override of mappings) {
                   const season = media.seasons.find(
                     (s) => s.seasonNumber === override.seasonNumber
                   );
