@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it, mock } from 'node:test';
 
 import ExternalAPI from '@server/api/externalapi';
+import Tvdb from '@server/api/tvdb';
 import { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
@@ -13,6 +14,7 @@ import {
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import { Permission } from '@server/lib/permissions';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 
 // get is a prototype method unlike getMovie, and replaces the cache lookup too
@@ -31,7 +33,11 @@ const externalApiGetMock = mock.method(
     return {
       id: tmdbId,
       external_ids: {},
-      seasons: [1, 2, 3].map((season_number) => ({ season_number })),
+      seasons: [1, 2, 3].map((season_number) => ({
+        season_number,
+        episode_count: 10,
+      })),
+      keywords: { results: [] },
       // Skips getMovie's localized fallback call
       videos: { results: [{ type: 'Trailer', key: 'trailer' }] },
     };
@@ -201,5 +207,43 @@ describe('MediaRequest.request', () => {
       }),
       1
     );
+  });
+
+  it('requests TheTVDB seasons for all seasons when TheTVDB is the metadata provider', async (t) => {
+    const settings = getSettings();
+    const previousProvider = settings.metadataSettings.tv;
+    settings.metadataSettings.tv = MetadataProviderType.TVDB;
+    t.mock.method(
+      Tvdb,
+      'getInstance',
+      async () =>
+        ({
+          getTvShow: async () => ({
+            seasons: [{ season_number: 8, episode_count: 10 }],
+          }),
+        }) as unknown as Tvdb
+    );
+
+    try {
+      const requester = await seedRequester(5);
+
+      await MediaRequest.request(
+        {
+          mediaId: 77777,
+          mediaType: MediaType.TV,
+          seasons: 'all',
+          is4k: false,
+        },
+        requester
+      );
+
+      const seasons = await getRepository(SeasonRequest).find();
+      assert.deepStrictEqual(
+        seasons.map((season) => season.seasonNumber),
+        [8]
+      );
+    } finally {
+      settings.metadataSettings.tv = previousProvider;
+    }
   });
 });

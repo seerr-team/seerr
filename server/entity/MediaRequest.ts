@@ -1,4 +1,6 @@
+import { getMetadataProvider } from '@server/api/metadata';
 import TheMovieDb from '@server/api/themoviedb';
+import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -471,15 +473,29 @@ export class MediaRequest {
       const tmdbMediaShow = tmdbMedia as Awaited<
         ReturnType<typeof tmdb.getTvShow>
       >;
-      let requestedSeasons =
-        requestBody.seasons === 'all'
-          ? tmdbMediaShow.seasons
-              .filter(
-                (season) =>
-                  season.season_number !== 0 && season.episode_count > 0
-              )
-              .map((season) => season.season_number)
-          : (requestBody.seasons as number[]);
+      let requestedSeasons: number[];
+
+      if (requestBody.seasons === 'all') {
+        const isAnime = tmdbMediaShow.keywords.results.some(
+          (keyword) => keyword.id === ANIME_KEYWORD_ID
+        );
+        // the details page lists the provider's seasons, so 'all' follows its numbering
+        const metadataProvider = await getMetadataProvider(
+          isAnime ? 'anime' : 'tv'
+        );
+        const show = await metadataProvider.getTvShow({
+          tvId: tmdbMediaShow.id,
+        });
+
+        requestedSeasons = show.seasons
+          .filter(
+            (season) => season.season_number !== 0 && season.episode_count > 0
+          )
+          .map((season) => season.season_number);
+      } else {
+        requestedSeasons = requestBody.seasons as number[];
+      }
+
       if (!settings.main.enableSpecialEpisodes) {
         requestedSeasons = requestedSeasons.filter((sn) => sn > 0);
       }

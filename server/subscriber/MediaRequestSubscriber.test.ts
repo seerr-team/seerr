@@ -109,7 +109,11 @@ function stubProviders({
   sonarrSeries = null,
 }: {
   resolveTvdbId?: number | null | (() => Promise<number | null>);
-  officialSeasons?: TvdbOfficialSeason[] | null | Error;
+  officialSeasons?:
+    | TvdbOfficialSeason[]
+    | null
+    | Error
+    | ((tvdbId: number) => TvdbOfficialSeason[]);
   sonarrSeries?: Partial<SonarrSeries> | null;
 }) {
   mock.method(
@@ -119,12 +123,14 @@ function stubProviders({
       ({
         resolveTvdbId: async () =>
           typeof resolveTvdbId === 'function' ? resolveTvdbId() : resolveTvdbId,
-        getOfficialSeasons: async () => {
+        getOfficialSeasons: async (tvdbId: number) => {
           if (officialSeasons instanceof Error) {
             throw officialSeasons;
           }
 
-          return officialSeasons;
+          return typeof officialSeasons === 'function'
+            ? officialSeasons(tvdbId)
+            : officialSeasons;
         },
       }) as unknown as Tvdb
   );
@@ -263,6 +269,67 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     assert.strictEqual(stored.status, MediaStatus.PARTIALLY_AVAILABLE);
     assert.strictEqual(stored.tvdbId, 184871);
     assert.strictEqual(addSeries.callCount(), 1);
+  });
+
+  it('does not store the TVDB ID when a requested season does not match TVDB', async () => {
+    tvShow = fakeShow(90019, [{ season_number: 8, air_date: '2024-09-24' }]);
+    stubProviders({
+      resolveTvdbId: 184871,
+      officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90019, [8]);
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, null);
+  });
+
+  it('sends the TVDB ID another request stored while this one was resolving', async () => {
+    tvShow = fakeShow(90007, [{ season_number: 1, air_date: '2020-01-05' }]);
+    let mediaId = 0;
+    const addSeries = stubProviders({
+      resolveTvdbId: async () => {
+        await getRepository(Media).update(mediaId, { tvdbId: 184872 });
+        return 184871;
+      },
+      officialSeasons: [{ seasonNumber: 1, year: 2020 }],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90007, [1]);
+    mediaId = media.id;
+    await run(entity);
+
+    const options = addSeries.calls[0].arguments[0] as { tvdbid: number };
+    assert.strictEqual(options.tvdbid, 184872);
+    assert.strictEqual((await storedMedia(media.id)).tvdbId, 184872);
+  });
+
+  it('fails the request when the TVDB ID another request stored does not match', async () => {
+    tvShow = fakeShow(90008, [{ season_number: 1, air_date: '2020-01-05' }]);
+    let mediaId = 0;
+    const addSeries = stubProviders({
+      resolveTvdbId: async () => {
+        await getRepository(Media).update(mediaId, { tvdbId: 184872 });
+        return 184871;
+      },
+      officialSeasons: (tvdbId) => [
+        { seasonNumber: 1, year: tvdbId === 184871 ? 2020 : 2017 },
+      ],
+    });
+
+    const { entity, media } = await seedApprovedRequest(90008, [1]);
+    mediaId = media.id;
+    await run(entity);
+
+    assert.strictEqual(
+      (await storedRequest(entity.id)).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(addSeries.callCount(), 0);
   });
 
   it('falls back to Sonarr when TheTVDB cannot resolve the ID', async () => {
@@ -432,6 +499,31 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
 
       assert.strictEqual(entity.status, MediaRequestStatus.APPROVED);
       assert.strictEqual(addSeries.callCount(), 1);
+    } finally {
+      settings.metadataSettings.tv = previousProvider;
+    }
+  });
+
+  it('checks a listing picked by name when TheTVDB is the metadata provider', async () => {
+    const settings = getSettings();
+    const previousProvider = settings.metadataSettings.tv;
+    settings.metadataSettings.tv = MetadataProviderType.TVDB;
+
+    try {
+      tvShow = fakeShow(90024, [{ season_number: 8, air_date: '2024-09-24' }]);
+      const addSeries = stubProviders({
+        resolveTvdbId: null,
+        officialSeasons: [{ seasonNumber: 8, year: 2017 }],
+      });
+
+      const { entity } = await seedApprovedRequest(90024, [8], 184871);
+      await run(entity);
+
+      assert.strictEqual(
+        (await storedRequest(entity.id)).status,
+        MediaRequestStatus.FAILED
+      );
+      assert.strictEqual(addSeries.callCount(), 0);
     } finally {
       settings.metadataSettings.tv = previousProvider;
     }
