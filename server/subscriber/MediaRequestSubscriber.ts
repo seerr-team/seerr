@@ -569,7 +569,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
-          entity.failureReason = MediaRequestFailureReason.SERVICE_UNREACHABLE;
+          entity.failureReason = isUnreachable(e)
+            ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+            : MediaRequestFailureReason.DISPATCH_FAILED;
           await requestRepository.save(entity);
 
           logger.warn(
@@ -1133,7 +1135,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
-          entity.failureReason = MediaRequestFailureReason.SERVICE_UNREACHABLE;
+          entity.failureReason = isUnreachable(e)
+            ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+            : MediaRequestFailureReason.DISPATCH_FAILED;
           await requestRepository.save(entity);
 
           logger.warn(

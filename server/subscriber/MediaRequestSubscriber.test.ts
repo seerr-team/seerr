@@ -1010,4 +1010,41 @@ describe('MediaRequestSubscriber sendToSonarr, dispatch failure', () => {
       MediaRequestFailureReason.DISPATCH_FAILED
     );
   });
+
+  it('records a dispatch failure when Sonarr rejects the tag lookup', async () => {
+    tvShow = fakeShow(90025, [{ season_number: 1, air_date: '2020-01-05' }], 3);
+    stubProviders({});
+    getSettings().sonarr[0].tagRequests = true;
+    Object.defineProperty(SonarrAPI.prototype, 'getTags', {
+      get() {
+        return async () => {
+          throw new Error('[Sonarr] Failed to retrieve tags', {
+            cause: new AxiosError(
+              'Request failed with status code 401',
+              'ERR_BAD_REQUEST',
+              undefined,
+              undefined,
+              { status: 401 } as AxiosResponse
+            ),
+          });
+        };
+      },
+      set() {},
+      configurable: true,
+    });
+
+    try {
+      const { entity } = await seedApprovedRequest(90025, [1]);
+      await run(entity);
+
+      const stored = await storedRequest(entity.id);
+      assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
+      assert.strictEqual(
+        stored.failureReason,
+        MediaRequestFailureReason.DISPATCH_FAILED
+      );
+    } finally {
+      delete (SonarrAPI.prototype as { getTags?: unknown }).getTags;
+    }
+  });
 });
