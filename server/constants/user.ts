@@ -4,3 +4,5 @@ export enum UserType {
   JELLYFIN = 3,
   EMBY = 4,
 }
+
+export const maskedToken = '****************';

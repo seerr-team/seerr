@@ -3,7 +3,7 @@ import { before, beforeEach, describe, it, mock } from 'node:test';
 
 import JellyfinAPI from '@server/api/jellyfin';
 import { MediaServerType } from '@server/constants/server';
-import { UserType } from '@server/constants/user';
+import { UserType, maskedToken } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { Permission } from '@server/lib/permissions';
@@ -11,6 +11,7 @@ import { getSettings } from '@server/lib/settings';
 import { checkUser, isAuthenticated } from '@server/middleware/auth';
 import authRoutes from '@server/routes/auth';
 import { setupTestDb } from '@server/test/db';
+import { seedUserSettings } from '@server/test/userSettings';
 import { permissionsOf, seedManagerAndAdmin } from '@server/test/users';
 import type { Express } from 'express';
 import express from 'express';
@@ -146,6 +147,48 @@ describe('POST /user/:id/settings/permissions', () => {
 
     assert.strictEqual(res.status, 403);
     assert.strictEqual(await permissionsOf(otherAdmin.id), Permission.ADMIN);
+  });
+});
+
+describe('/user/:id/settings/notifications', () => {
+  it('masks saved tokens but returns the PGP public key', async () => {
+    const user = await seedUserSettings('demo@seerr.dev');
+    const { agent } = await loginAs('demo@seerr.dev', 'test1234');
+
+    const res = await agent.get(`/user/${user.id}/settings/notifications`);
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.pushbulletAccessToken, maskedToken);
+    assert.strictEqual(res.body.pushoverApplicationToken, maskedToken);
+    assert.strictEqual(res.body.pushoverUserKey, maskedToken);
+    assert.strictEqual(res.body.pgpKey, 'test-pgp-key');
+  });
+
+  it('keeps the stored tokens when the masked values are posted back', async () => {
+    const user = await seedUserSettings('demo@seerr.dev');
+    const { agent } = await loginAs('demo@seerr.dev', 'test1234');
+
+    // Same round trip as the UI: load the settings, then save them unchanged
+    const current = await agent.get(`/user/${user.id}/settings/notifications`);
+    const res = await agent
+      .post(`/user/${user.id}/settings/notifications`)
+      .send(current.body);
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.pushoverUserKey, maskedToken);
+    const { settings } = await getRepository(User).findOneOrFail({
+      where: { id: user.id },
+    });
+    assert.strictEqual(
+      settings?.pushbulletAccessToken,
+      'test-pushbullet-token'
+    );
+    assert.strictEqual(
+      settings?.pushoverApplicationToken,
+      'test-pushover-app-token'
+    );
+    assert.strictEqual(settings?.pushoverUserKey, 'test-pushover-user-key');
+    assert.strictEqual(settings?.pgpKey, 'test-pgp-key');
   });
 });
 
