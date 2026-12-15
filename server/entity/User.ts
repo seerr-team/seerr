@@ -50,6 +50,11 @@ export class User {
     'plexToken',
     'settings',
   ];
+  static readonly hiddenSettingsFields: string[] = [
+    'pushbulletAccessToken',
+    'pushoverApplicationToken',
+    'pushoverUserKey',
+  ];
 
   static readonly serializationExcludedFields: string[] = ['settings'];
 
@@ -171,6 +176,14 @@ export class User {
         .filter((k) => showFiltered || !User.filteredFields.includes(k))
         .map((k) => ({ [k]: this[k] }))
     );
+    if (filtered.settings) {
+      filtered.settings = Object.assign(
+        {},
+        ...(Object.keys(this.settings || {}) as (keyof UserSettings)[])
+          .filter((k) => !User.hiddenSettingsFields.includes(k))
+          .map((k) => ({ [k]: this.settings?.[k] }))
+      );
+    }
 
     return filtered;
   }

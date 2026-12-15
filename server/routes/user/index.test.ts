@@ -117,10 +117,6 @@ describe('GET /user/:id', () => {
 
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.settings.pgpKey, 'test-pgp-key');
-    assert.strictEqual(
-      res.body.settings.pushoverUserKey,
-      'test-pushover-user-key'
-    );
   });
 
   it('still returns full settings to a manage-users admin', async () => {

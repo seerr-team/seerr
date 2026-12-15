@@ -91,6 +91,7 @@ const UserTelegramSettings = () => {
             pushbulletAccessToken: data?.pushbulletAccessToken,
             pushoverApplicationToken: data?.pushoverApplicationToken,
             pushoverUserKey: data?.pushoverUserKey,
+            pushoverSound: data?.pushoverSound,
             telegramChatId: values.telegramChatId,
             telegramMessageThreadId: values.telegramMessageThreadId,
             telegramSendSilently: values.telegramSendSilently,
