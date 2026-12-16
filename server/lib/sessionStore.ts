@@ -2,9 +2,13 @@ import { getRepository } from '@server/datasource';
 import { Session } from '@server/entity/Session';
 import type { SessionData } from 'express-session';
 import { Store } from 'express-session';
-import { LessThanOrEqual, MoreThan } from 'typeorm';
+import { LessThan, LessThanOrEqual, MoreThan } from 'typeorm';
 
 const ONE_DAY = 24 * 60 * 60 * 1000;
+
+function expiryOf(session: SessionData) {
+  return session.cookie.expires?.getTime() ?? Date.now() + ONE_DAY;
+}
 
 export class SessionStore extends Store {
   private repository = getRepository(Session);
@@ -30,6 +34,13 @@ export class SessionStore extends Store {
     );
   }
 
+  touch(sid: string, session: SessionData, callback?: (err?: unknown) => void) {
+    this.renew(sid, session).then(
+      () => callback?.(),
+      (err) => callback?.(err)
+    );
+  }
+
   private async read(sid: string) {
     const row = await this.repository.findOne({
       where: { id: sid, expiredAt: MoreThan(Date.now()) },
@@ -44,9 +55,17 @@ export class SessionStore extends Store {
       {
         id: sid,
         json: JSON.stringify(session),
-        expiredAt: session.cookie.expires?.getTime() ?? Date.now() + ONE_DAY,
+        expiredAt: expiryOf(session),
       },
       ['id']
+    );
+  }
+
+  private async renew(sid: string, session: SessionData) {
+    const expiredAt = expiryOf(session);
+    await this.repository.update(
+      { id: sid, expiredAt: LessThan(expiredAt - ONE_DAY) },
+      { expiredAt }
     );
   }
 }

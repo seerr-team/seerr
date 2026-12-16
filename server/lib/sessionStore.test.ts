@@ -17,7 +17,7 @@ before(() => {
 
 function sessionData(userId: number): SessionData {
   const cookie = new Cookie();
-  cookie.maxAge = 60_000;
+  cookie.maxAge = 30 * 24 * 60 * 60 * 1000;
   return { cookie, userId };
 }
 
@@ -36,6 +36,12 @@ function set(sid: string, session: SessionData) {
 function destroy(sid: string) {
   return new Promise<void>((resolve, reject) =>
     store.destroy(sid, (err) => (err ? reject(err) : resolve()))
+  );
+}
+
+function touch(sid: string, session: SessionData) {
+  return new Promise<void>((resolve, reject) =>
+    store.touch(sid, session, (err) => (err ? reject(err) : resolve()))
   );
 }
 
@@ -71,6 +77,20 @@ describe('SessionStore', () => {
       withDeleted: true,
     });
     assert.equal(count, 0);
+  });
+
+  it('moves an old expiry forward on touch', async () => {
+    const session = sessionData(1);
+    await getRepository(Session).insert({
+      id: 'sid',
+      json: JSON.stringify(session),
+      expiredAt: Date.now() + 60_000,
+    });
+
+    await touch('sid', session);
+
+    const row = await getRepository(Session).findOneByOrFail({ id: 'sid' });
+    assert.equal(Number(row.expiredAt), session.cookie.expires?.getTime());
   });
 
   it('deletes expired rows on set', async () => {
