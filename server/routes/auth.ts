@@ -33,6 +33,8 @@ export const quickConnectSecret = z.object({
 
 async function saveUserSession(req: Request, userId: number) {
   req.session.userId = userId;
+  // express-session only renews the cookie expiry when headers go out, after this save
+  req.session.touch();
   await new Promise<void>((resolve, reject) =>
     req.session.save((err) => (err ? reject(err) : resolve()))
   );
@@ -852,7 +854,10 @@ authRoutes.post(
       });
       return next({
         status: e.statusCode || 500,
-        message: ApiErrorCode.InvalidCredentials,
+        message:
+          e instanceof ApiError && e.statusCode >= 400 && e.statusCode < 500
+            ? ApiErrorCode.InvalidCredentials
+            : 'Unable to authenticate.',
       });
     }
   }
