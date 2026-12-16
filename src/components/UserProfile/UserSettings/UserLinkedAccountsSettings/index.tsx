@@ -10,12 +10,23 @@ import useSettings from '@app/hooks/useSettings';
 import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
+import {
+  clearOidcProviderSlug,
+  getOidcErrorMessage,
+  getOidcProviderSlug,
+  initiateOidcLogin,
+  processOidcCallback,
+} from '@app/utils/oidc';
 import PlexOAuth from '@app/utils/plex';
 import { TrashIcon } from '@heroicons/react/24/solid';
-import { MediaServerType, ServerType } from '@server/constants/server';
+import { MediaServerType } from '@server/constants/server';
+import type {
+  UserSettingsLinkedAccount,
+  UserSettingsLinkedAccountResponse,
+} from '@server/interfaces/api/userSettingsInterfaces';
 import axios from 'axios';
 import { useRouter } from 'next/router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import useSWR from 'swr';
 import LinkJellyfinModal from './LinkJellyfinModal';
@@ -39,10 +50,24 @@ const messages = defineMessages(
 
 const plexOAuth = new PlexOAuth();
 
-type LinkedAccount = {
-  type: ServerType;
-  username: string;
-};
+enum LinkedAccountType {
+  Plex = 'Plex',
+  Jellyfin = 'Jellyfin',
+  Emby = 'Emby',
+  OpenIdConnect = 'oidc',
+}
+
+type LinkedAccount =
+  | {
+      type:
+        | LinkedAccountType.Plex
+        | LinkedAccountType.Emby
+        | LinkedAccountType.Jellyfin;
+      username: string;
+    }
+  | ({
+      type: LinkedAccountType.OpenIdConnect;
+    } & UserSettingsLinkedAccount);
 
 const UserLinkedAccountsSettings = () => {
   const intl = useIntl();
@@ -57,33 +82,71 @@ const UserLinkedAccountsSettings = () => {
   const { data: passwordInfo } = useSWR<{ hasPassword: boolean }>(
     user ? `/api/v1/user/${user?.id}/settings/password` : null
   );
+  const { data: linkedOidcAccounts, mutate: revalidateLinkedAccounts } =
+    useSWR<UserSettingsLinkedAccountResponse>(
+      user ? `/api/v1/user/${user?.id}/settings/linked-accounts` : null
+    );
   const [showJellyfinModal, setShowJellyfinModal] = useState(false);
   const [showJellyfinQuickConnectModal, setShowJellyfinQuickConnectModal] =
     useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Handle OIDC callback when the provider redirects back to this page
+  useEffect(() => {
+    if (!router.isReady) return;
+    const code = router.query.code;
+    const error = router.query.error;
+    const providerSlug = getOidcProviderSlug();
+    if (
+      (typeof code !== 'string' && typeof error !== 'string') ||
+      providerSlug == null
+    )
+      return;
+    clearOidcProviderSlug();
+
+    // Strip the OIDC params from the URL immediately
+    router.replace(router.pathname, undefined, { shallow: true });
+
+    processOidcCallback(providerSlug).then(async (result) => {
+      if (result.type === 'success') {
+        await revalidateLinkedAccounts();
+      } else {
+        const providerName =
+          settings.currentSettings.openIdProviders.find(
+            (p) => p.slug === providerSlug
+          )?.name ?? providerSlug;
+        setError(getOidcErrorMessage(result.errorCode, providerName, intl));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.isReady]);
+
   const applicationName = settings.currentSettings.applicationTitle;
 
   const accounts: LinkedAccount[] = useMemo(() => {
-    const accounts: LinkedAccount[] = [];
+    const accounts: LinkedAccount[] =
+      linkedOidcAccounts?.map((a) => ({
+        type: LinkedAccountType.OpenIdConnect,
+        ...a,
+      })) ?? [];
     if (!user) return accounts;
     if (user.userType === UserType.PLEX && user.plexUsername)
       accounts.push({
-        type: ServerType.PLEX,
+        type: LinkedAccountType.Plex,
         username: user.plexUsername,
       });
     if (user.userType === UserType.EMBY && user.jellyfinUsername)
       accounts.push({
-        type: ServerType.EMBY,
+        type: LinkedAccountType.Emby,
         username: user.jellyfinUsername,
       });
     if (user.userType === UserType.JELLYFIN && user.jellyfinUsername)
       accounts.push({
-        type: ServerType.JELLYFIN,
+        type: LinkedAccountType.Jellyfin,
         username: user.jellyfinUsername,
       });
     return accounts;
-  }, [user]);
+  }, [user, linkedOidcAccounts]);
 
   const linkPlexAccount = async () => {
     setError(null);
@@ -114,29 +177,54 @@ const UserLinkedAccountsSettings = () => {
 
   const linkable = [
     {
-      name: ServerType.PLEX,
+      name: 'Plex',
       action: () => {
         plexOAuth.preparePopup();
         setTimeout(() => linkPlexAccount(), 1500);
       },
       hide:
         settings.currentSettings.mediaServerType !== MediaServerType.PLEX ||
-        accounts.some((a) => a.type === ServerType.PLEX),
+        accounts.some((a) => a.type === LinkedAccountType.Plex),
     },
     {
-      name: ServerType.JELLYFIN,
+      name: 'Jellyfin',
       action: () => setShowJellyfinModal(true),
       hide:
         settings.currentSettings.mediaServerType !== MediaServerType.JELLYFIN ||
-        accounts.some((a) => a.type === ServerType.JELLYFIN),
+        accounts.some((a) => a.type === LinkedAccountType.Jellyfin),
     },
     {
-      name: ServerType.EMBY,
+      name: 'Emby',
       action: () => setShowJellyfinModal(true),
       hide:
         settings.currentSettings.mediaServerType !== MediaServerType.EMBY ||
-        accounts.some((a) => a.type === ServerType.EMBY),
+        accounts.some((a) => a.type === LinkedAccountType.Emby),
     },
+    ...settings.currentSettings.openIdProviders.map((p) => ({
+      name: p.name,
+      action: async () => {
+        try {
+          await initiateOidcLogin(
+            p.slug,
+            // this is hard-coded, since this page can be reached as both
+            // `/profile/settings/linked-accounts` and
+            // `/users/{id}/settings/linked-accounts`, but we want the OIDC
+            // redirect URLs to be static so users can register them.
+            new URL(
+              '/profile/settings/linked-accounts',
+              window.location.origin
+            ).toString()
+          );
+        } catch {
+          setError(intl.formatMessage(messages.errorUnknown));
+        }
+      },
+      hide: accounts.some(
+        (a) =>
+          a.type === LinkedAccountType.OpenIdConnect &&
+          a.provider.slug === p.slug
+      ),
+    })),
   ].filter((l) => !l.hide);
 
   const deleteRequest = async (account: string) => {
@@ -149,6 +237,7 @@ const UserLinkedAccountsSettings = () => {
     }
 
     await revalidateUser();
+    await revalidateLinkedAccounts();
   };
 
   if (
@@ -171,7 +260,9 @@ const UserLinkedAccountsSettings = () => {
     );
   }
 
-  const enableMediaServerUnlink = user?.id !== 1 && passwordInfo?.hasPassword;
+  const canUnlink = !!passwordInfo?.hasPassword || accounts.length > 1;
+  // primary admin cannot unlink their media server account
+  const canUnlinkMediaServer = canUnlink && user?.id !== 1;
 
   return (
     <>
@@ -197,7 +288,7 @@ const UserLinkedAccountsSettings = () => {
           <div>
             <Dropdown text="Link Account" buttonType="ghost">
               {linkable.map(({ name, action }) => (
-                <Dropdown.Item key={name} onClick={action}>
+                <Dropdown.Item key={name} onClick={action} buttonType="ghost">
                   {name}
                 </Dropdown.Item>
               ))}
@@ -214,30 +305,44 @@ const UserLinkedAccountsSettings = () => {
               className="flex items-center gap-4 overflow-hidden rounded-lg bg-gray-800/50 px-4 py-5 shadow ring-1 ring-gray-700 sm:p-6"
             >
               <div className="w-12">
-                {acct.type === ServerType.PLEX ? (
+                {acct.type === LinkedAccountType.Plex ? (
                   <div className="flex aspect-square h-full items-center justify-center rounded-full bg-neutral-800">
                     <PlexLogo className="w-9" />
                   </div>
-                ) : acct.type === ServerType.EMBY ? (
+                ) : acct.type === LinkedAccountType.Emby ? (
                   <EmbyLogo />
-                ) : (
+                ) : acct.type === LinkedAccountType.Jellyfin ? (
                   <JellyfinLogo />
-                )}
+                ) : acct.type === LinkedAccountType.OpenIdConnect ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={acct.provider.logo || '/images/openid.svg'}
+                    alt={acct.provider.name}
+                  />
+                ) : null}
               </div>
               <div>
                 <div className="truncate text-sm font-bold text-gray-300">
-                  {acct.type}
+                  {acct.type === LinkedAccountType.OpenIdConnect
+                    ? acct.provider.name
+                    : acct.type}
                 </div>
                 <div className="text-xl font-semibold text-white">
                   {acct.username}
                 </div>
               </div>
               <div className="flex-grow" />
-              {enableMediaServerUnlink && (
+              {(acct.type === LinkedAccountType.OpenIdConnect
+                ? canUnlink
+                : canUnlinkMediaServer) && (
                 <ConfirmButton
                   onClick={() => {
                     deleteRequest(
-                      acct.type === ServerType.PLEX ? 'plex' : 'jellyfin'
+                      acct.type === LinkedAccountType.OpenIdConnect
+                        ? String(acct.id)
+                        : acct.type === LinkedAccountType.Plex
+                          ? 'plex'
+                          : 'jellyfin'
                     );
                   }}
                   confirmText={intl.formatMessage(globalMessages.areyousure)}
