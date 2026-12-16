@@ -14,7 +14,7 @@ import type {
   LogsResultsResponse,
   SettingsAboutResponse,
 } from '@server/interfaces/api/settingsInterfaces';
-import { scheduledJobs } from '@server/job/schedule';
+import { scheduleJob, scheduledJobs } from '@server/job/schedule';
 import type { AvailableCacheIds } from '@server/lib/cache';
 import cacheManager from '@server/lib/cache';
 import ImageProxy from '@server/lib/imageproxy';
@@ -31,11 +31,11 @@ import { appDataPath } from '@server/utils/appDataVolume';
 import { getAppVersion } from '@server/utils/appVersion';
 import { dnsCache } from '@server/utils/dnsCache';
 import { getHostname } from '@server/utils/getHostname';
+import type { Cron } from 'croner';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import { escapeRegExp, merge, omit, set, sortBy } from 'lodash';
-import { rescheduleJob } from 'node-schedule';
 import path from 'path';
 import semver from 'semver';
 import { URL } from 'url';
@@ -723,7 +723,7 @@ settingsRoutes.get('/jobs', (_req, res) => {
       type: job.type,
       interval: job.interval,
       cronSchedule: job.cronSchedule,
-      nextExecutionTime: job.job.nextInvocation(),
+      nextExecutionTime: job.job.nextRun(),
       running: job.running ? job.running() : false,
     }))
   );
@@ -736,7 +736,7 @@ settingsRoutes.post<{ jobId: string }>('/jobs/:jobId/run', (req, res, next) => {
     return next({ status: 404, message: 'Job not found.' });
   }
 
-  scheduledJob.job.invoke();
+  scheduledJob.job.trigger();
 
   return res.status(200).json({
     id: scheduledJob.id,
@@ -744,7 +744,7 @@ settingsRoutes.post<{ jobId: string }>('/jobs/:jobId/run', (req, res, next) => {
     type: scheduledJob.type,
     interval: scheduledJob.interval,
     cronSchedule: scheduledJob.cronSchedule,
-    nextExecutionTime: scheduledJob.job.nextInvocation(),
+    nextExecutionTime: scheduledJob.job.nextRun(),
     running: scheduledJob.running ? scheduledJob.running() : false,
   });
 });
@@ -770,7 +770,7 @@ settingsRoutes.post<{ jobId: JobId }>(
       type: scheduledJob.type,
       interval: scheduledJob.interval,
       cronSchedule: scheduledJob.cronSchedule,
-      nextExecutionTime: scheduledJob.job.nextInvocation(),
+      nextExecutionTime: scheduledJob.job.nextRun(),
       running: scheduledJob.running ? scheduledJob.running() : false,
     });
   }
@@ -787,27 +787,31 @@ settingsRoutes.post<{ jobId: JobId }>(
       return next({ status: 404, message: 'Job not found.' });
     }
 
-    const result = rescheduleJob(scheduledJob.job, req.body.schedule);
-    const settings = getSettings();
-
-    if (result) {
-      settings.jobs[scheduledJob.id].schedule = req.body.schedule;
-      await settings.save();
-
-      scheduledJob.cronSchedule = req.body.schedule;
-
-      return res.status(200).json({
-        id: scheduledJob.id,
-        name: scheduledJob.name,
-        type: scheduledJob.type,
-        interval: scheduledJob.interval,
-        cronSchedule: scheduledJob.cronSchedule,
-        nextExecutionTime: scheduledJob.job.nextInvocation(),
-        running: scheduledJob.running ? scheduledJob.running() : false,
-      });
-    } else {
+    let job: Cron;
+    try {
+      job = scheduleJob(req.body.schedule, scheduledJob.run);
+    } catch {
       return next({ status: 400, message: 'Invalid job schedule.' });
     }
+
+    scheduledJob.job.stop();
+    scheduledJob.job = job;
+
+    const settings = getSettings();
+    settings.jobs[scheduledJob.id].schedule = req.body.schedule;
+    await settings.save();
+
+    scheduledJob.cronSchedule = req.body.schedule;
+
+    return res.status(200).json({
+      id: scheduledJob.id,
+      name: scheduledJob.name,
+      type: scheduledJob.type,
+      interval: scheduledJob.interval,
+      cronSchedule: scheduledJob.cronSchedule,
+      nextExecutionTime: scheduledJob.job.nextRun(),
+      running: scheduledJob.running ? scheduledJob.running() : false,
+    });
   }
 );
 
