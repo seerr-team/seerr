@@ -90,7 +90,10 @@ describe('SessionStore', () => {
     await touch('sid', session);
 
     const row = await getRepository(Session).findOneByOrFail({ id: 'sid' });
-    assert.equal(Number(row.expiredAt), session.cookie.expires?.getTime());
+    assert.equal(
+      Number(row.expiredAt),
+      Number(session.cookie.expires) + 24 * 60 * 60 * 1000
+    );
   });
 
   it('deletes expired rows on set', async () => {

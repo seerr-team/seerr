@@ -6,8 +6,9 @@ import { LessThan, LessThanOrEqual, MoreThan } from 'typeorm';
 
 const ONE_DAY = 24 * 60 * 60 * 1000;
 
+// A day past the cookie so a row renewed at most daily never expires before it
 function expiryOf(session: SessionData) {
-  return session.cookie.expires?.getTime() ?? Date.now() + ONE_DAY;
+  return (session.cookie.expires?.getTime() ?? Date.now() + ONE_DAY) + ONE_DAY;
 }
 
 export class SessionStore extends Store {
