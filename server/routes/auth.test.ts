@@ -572,6 +572,7 @@ describe('POST /auth/jellyfin/quickconnect/authenticate', () => {
       .send({ secret: 'abc123def456abc123def456' });
 
     assert.strictEqual(res.status, 500);
+    assert.strictEqual(res.body.message, 'Unable to authenticate.');
   });
 });
 

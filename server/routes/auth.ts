@@ -15,6 +15,7 @@ import { ApiError } from '@server/types/error';
 import { getAppVersion } from '@server/utils/appVersion';
 import { getHostname } from '@server/utils/getHostname';
 import axios from 'axios';
+import type { Request } from 'express';
 import { Router } from 'express';
 import net from 'net';
 import validator from 'validator';
@@ -29,6 +30,15 @@ export const quickConnectSecret = z.object({
     .max(128)
     .regex(/^[A-Fa-f0-9]+$/),
 });
+
+async function saveUserSession(req: Request, userId: number) {
+  req.session.userId = userId;
+  // express-session only renews the cookie expiry when headers go out, after this save
+  req.session.touch();
+  await new Promise<void>((resolve, reject) =>
+    req.session.save((err) => (err ? reject(err) : resolve()))
+  );
+}
 
 authRoutes.get('/me', isAuthenticated(), async (req, res) => {
   const userRepository = getRepository(User);
@@ -229,10 +239,7 @@ authRoutes.post('/plex', async (req, res, next) => {
       }
     }
 
-    // Set logged in session
-    if (req.session) {
-      req.session.userId = user.id;
-    }
+    await saveUserSession(req, user.id);
 
     return res.status(200).json(user?.filter() ?? {});
   } catch (e) {
@@ -531,10 +538,7 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
       }
     }
 
-    // Set logged in session
-    if (req.session) {
-      req.session.userId = user?.id;
-    }
+    await saveUserSession(req, user.id);
 
     return res.status(200).json(user?.filter() ?? {});
   } catch (e) {
@@ -839,10 +843,7 @@ authRoutes.post(
         }
       }
 
-      // Set session
-      if (req.session) {
-        req.session.userId = user.id;
-      }
+      await saveUserSession(req, user.id);
 
       return res.status(200).json(user?.filter() ?? {});
     } catch (e) {
@@ -853,7 +854,10 @@ authRoutes.post(
       });
       return next({
         status: e.statusCode || 500,
-        message: ApiErrorCode.InvalidCredentials,
+        message:
+          e instanceof ApiError && e.statusCode >= 400 && e.statusCode < 500
+            ? ApiErrorCode.InvalidCredentials
+            : 'Unable to authenticate.',
       });
     }
   }
@@ -891,10 +895,7 @@ authRoutes.post('/local', async (req, res, next) => {
       });
     }
 
-    // Set logged in session
-    if (user && req.session) {
-      req.session.userId = user.id;
-    }
+    await saveUserSession(req, user.id);
 
     return res.status(200).json(user?.filter() ?? {});
   } catch (e) {

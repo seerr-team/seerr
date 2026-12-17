@@ -49,7 +49,6 @@
     "axios-rate-limit": "1.9.0",
     "bcrypt": "6.0.0",
     "bowser": "2.14.1",
-    "connect-typeorm": "2.0.0",
     "cookie-parser": "1.4.7",
     "copy-to-clipboard": "4.0.0",
     "country-flag-icons": "1.6.16",
