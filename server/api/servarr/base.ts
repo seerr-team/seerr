@@ -64,6 +64,12 @@ interface QueueItem {
   id: number;
 }
 
+export interface HistoryRecord {
+  id: number;
+  date: string;
+  eventType: string;
+}
+
 export interface Tag {
   id: number;
   label: string;
@@ -176,6 +182,21 @@ class ServarrBase<QueueItemAppendT> extends ExternalAPI {
     } catch (e) {
       throw new Error(
         `[${this.apiName}] Failed to retrieve queue: ${e.message}`,
+        { cause: e }
+      );
+    }
+  };
+
+  public getHistorySince = async (date: Date): Promise<HistoryRecord[]> => {
+    try {
+      const response = await this.axios.get<HistoryRecord[]>('/history/since', {
+        params: { date: date.toISOString() },
+      });
+
+      return response.data;
+    } catch (e) {
+      throw new Error(
+        `[${this.apiName}] Failed to retrieve history: ${e.message}`,
         { cause: e }
       );
     }

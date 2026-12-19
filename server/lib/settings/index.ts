@@ -56,6 +56,30 @@ export interface JellyfinSettings {
   serverId: string;
   apiKey: string;
 }
+
+/**
+ * A media server used next to the primary one. The primary server (`plex` or
+ * `jellyfin`) stays in charge of sign-in and users, while these are scanned for
+ * available media and told about finished downloads.
+ */
+export interface AdditionalMediaServer {
+  id: string;
+  type: MediaServerType.PLEX | MediaServerType.JELLYFIN | MediaServerType.EMBY;
+  name: string;
+  /** Identifier reported by the server itself */
+  serverId: string;
+  ip: string;
+  port: number;
+  useSsl: boolean;
+  urlBase: string;
+  externalUrl: string;
+  /** Jellyfin/Emby API key, or Plex token. Plex falls back to the admin's token */
+  token: string;
+  /** Jellyfin/Emby administrator used for user-scoped endpoints */
+  userId?: string;
+  libraries: Library[];
+}
+
 export interface TautulliSettings {
   hostname?: string;
   port?: number;
@@ -382,6 +406,7 @@ export interface AllSettings {
   main: MainSettings;
   plex: PlexSettings;
   jellyfin: JellyfinSettings;
+  mediaServers: AdditionalMediaServer[];
   tautulli: TautulliSettings;
   radarr: RadarrSettings[];
   sonarr: SonarrSettings[];
@@ -456,6 +481,7 @@ class Settings {
         serverId: '',
         apiKey: '',
       },
+      mediaServers: [],
       tautulli: {},
       metadataSettings: {
         tv: MetadataProviderType.TMDB,
@@ -665,6 +691,14 @@ class Settings {
 
   set jellyfin(data: JellyfinSettings) {
     this.data.jellyfin = mergeSettings(this.data.jellyfin, data);
+  }
+
+  get mediaServers(): AdditionalMediaServer[] {
+    return this.data.mediaServers;
+  }
+
+  set mediaServers(data: AdditionalMediaServer[]) {
+    this.data.mediaServers = data;
   }
 
   get tautulli(): TautulliSettings {

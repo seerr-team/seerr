@@ -1,3 +1,4 @@
+import { MediaServerType } from '@server/constants/server';
 import type { PlexDevice } from '@server/interfaces/api/plexInterfaces';
 import cacheManager from '@server/lib/cache';
 import { getSettings } from '@server/lib/settings';
@@ -300,8 +301,15 @@ class PlexTvAPI extends ExternalAPI {
         );
       }
 
-      return !!user.Server?.find(
-        (server) => server.$.machineIdentifier === settings.plex.machineId
+      const machineIds = [
+        settings.plex.machineId,
+        ...settings.mediaServers
+          .filter((server) => server.type === MediaServerType.PLEX)
+          .map((server) => server.serverId),
+      ];
+
+      return !!user.Server?.some((server) =>
+        machineIds.includes(server.$.machineIdentifier)
       );
     } catch (e) {
       logger.error(`Error checking user access: ${e.message}`);

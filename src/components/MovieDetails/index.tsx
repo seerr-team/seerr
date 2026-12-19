@@ -24,6 +24,7 @@ import Slider from '@app/components/Slider';
 import StatusBadge from '@app/components/StatusBadge';
 import useDeepLinks from '@app/hooks/useDeepLinks';
 import useLocale from '@app/hooks/useLocale';
+import useMediaServerLinks from '@app/hooks/useMediaServerLinks';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
 import { Permission, UserType, useUser } from '@app/hooks/useUser';
@@ -183,6 +184,7 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
     iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
     iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
   });
+  const additionalLinks = useMediaServerLinks(data?.mediaInfo);
 
   if (!data && !error) {
     return <LoadingSpinner />;
@@ -221,6 +223,27 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
       svg: <PlayIcon />,
     });
   }
+
+  additionalLinks
+    .filter((link) =>
+      link.is4k
+        ? settings.currentSettings.movie4kEnabled &&
+          hasPermission([Permission.REQUEST_4K, Permission.REQUEST_4K_MOVIE], {
+            type: 'or',
+          })
+        : hasPermission([Permission.REQUEST, Permission.REQUEST_MOVIE], {
+            type: 'or',
+          })
+    )
+    .forEach((link) =>
+      mediaLinks.push({
+        text: intl.formatMessage(link.is4k ? messages.play4k : messages.play, {
+          mediaServerName: link.serverName,
+        }),
+        url: link.url,
+        svg: <PlayIcon />,
+      })
+    );
 
   const trailerVideo = data.relatedVideos
     ?.filter((r) => r.type === 'Trailer')

@@ -100,7 +100,7 @@ class PlexAPI extends ExternalAPI {
     timeout,
   }: {
     plexToken?: string | null;
-    plexSettings?: PlexSettings;
+    plexSettings?: Pick<PlexSettings, 'ip' | 'port' | 'useSsl'>;
     timeout?: number;
   }) {
     const settings = getSettings();
@@ -135,32 +135,46 @@ class PlexAPI extends ExternalAPI {
     return response.MediaContainer.Directory;
   }
 
-  public async syncLibraries(): Promise<void> {
-    const settings = getSettings();
+  public async getMediaLibraries(): Promise<PlexLibrary[]> {
+    const libraries = await this.getLibraries();
 
-    try {
-      const libraries = await this.getLibraries();
-
-      const newLibraries: Library[] = libraries
+    return (
+      libraries
         // Remove libraries that are not movie or show
         .filter(
           (library) => library.type === 'movie' || library.type === 'show'
         )
         // Remove libraries that do not have a metadata agent set (usually personal video libraries)
         .filter((library) => library.agent !== 'com.plexapp.agents.none')
-        .map((library) => {
-          const existing = settings.plex.libraries.find(
-            (l) => l.id === library.key
-          );
+    );
+  }
 
-          return {
-            id: library.key,
-            name: library.title,
-            enabled: existing?.enabled ?? false,
-            type: library.type,
-            lastScan: existing?.lastScan,
-          };
-        });
+  /** Asks Plex to look for new files in a library */
+  public async refreshLibrary(id: string): Promise<void> {
+    await this.axios.get(`/library/sections/${id}/refresh`, {
+      timeout: getSettings().network.apiRequestTimeout,
+    });
+  }
+
+  public async syncLibraries(): Promise<void> {
+    const settings = getSettings();
+
+    try {
+      const libraries = await this.getMediaLibraries();
+
+      const newLibraries: Library[] = libraries.map((library) => {
+        const existing = settings.plex.libraries.find(
+          (l) => l.id === library.key
+        );
+
+        return {
+          id: library.key,
+          name: library.title,
+          enabled: existing?.enabled ?? false,
+          type: library.type,
+          lastScan: existing?.lastScan,
+        };
+      });
 
       settings.plex.libraries = newLibraries;
     } catch (e) {

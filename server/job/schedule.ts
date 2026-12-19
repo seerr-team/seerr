@@ -3,6 +3,12 @@ import blocklistedTagsProcessor from '@server/job/blocklistedTagsProcessor';
 import availabilitySync from '@server/lib/availabilitySync';
 import downloadTracker from '@server/lib/downloadtracker';
 import ImageProxy from '@server/lib/imageproxy';
+import mediaServerNotifier from '@server/lib/mediaServerNotifier';
+import {
+  hasMediaServer,
+  isJellyfinType,
+  isPlexType,
+} from '@server/lib/mediaServers';
 import refreshToken from '@server/lib/refreshToken';
 import {
   jellyfinFullScanner,
@@ -38,7 +44,7 @@ export const startJobs = (): void => {
   const jobs = getSettings().jobs;
   const mediaServerType = getSettings().main.mediaServerType;
 
-  if (mediaServerType === MediaServerType.PLEX) {
+  if (hasMediaServer(isPlexType)) {
     // Run recently added plex scan every 5 minutes
     scheduledJobs.push({
       id: 'plex-recently-added-scan',
@@ -75,7 +81,10 @@ export const startJobs = (): void => {
       running: () => plexFullScanner.status().running,
       cancelFn: () => plexFullScanner.cancel(),
     });
+  }
 
+  // These jobs act on Plex users, which only exist with Plex as primary server
+  if (mediaServerType === MediaServerType.PLEX) {
     scheduledJobs.push({
       id: 'plex-refresh-token',
       name: 'Plex Refresh Token',
@@ -109,10 +118,9 @@ export const startJobs = (): void => {
         });
       }),
     });
-  } else if (
-    mediaServerType === MediaServerType.JELLYFIN ||
-    mediaServerType === MediaServerType.EMBY
-  ) {
+  }
+
+  if (hasMediaServer(isJellyfinType)) {
     // Run recently added jellyfin sync every 5 minutes
     scheduledJobs.push({
       id: 'jellyfin-recently-added-scan',
@@ -210,6 +218,7 @@ export const startJobs = (): void => {
         label: 'Jobs',
       });
       downloadTracker.updateDownloads();
+      mediaServerNotifier.run();
     }),
   });
 

@@ -4,6 +4,7 @@ import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
 import SensitiveInput from '@app/components/Common/SensitiveInput';
+import AdditionalMediaServers from '@app/components/Settings/AdditionalMediaServers';
 import LibraryItem from '@app/components/Settings/LibraryItem';
 import SettingsBadge from '@app/components/Settings/SettingsBadge';
 import useToasts from '@app/hooks/useToasts';
@@ -746,6 +747,7 @@ const SettingsPlex = ({ isSetupSettings }: SettingsPlexProps) => {
       </div>
       {!isSetupSettings && (
         <>
+          <AdditionalMediaServers />
           <div className="mb-6 mt-10">
             <h3 className="heading">
               {intl.formatMessage(messages.tautulliSettings)}

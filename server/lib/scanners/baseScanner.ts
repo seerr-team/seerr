@@ -5,6 +5,7 @@ import {
   MediaType,
 } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
+import type { MediaServerItem } from '@server/entity/Media';
 import Media from '@server/entity/Media';
 import MediaRequest from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
@@ -36,11 +37,13 @@ export interface MediaIds {
   isHama?: boolean;
 }
 
-interface ProcessOptions {
+export interface ProcessOptions {
   is4k?: boolean;
   mediaAddedAt?: Date;
   ratingKey?: string;
   jellyfinMediaId?: string;
+  /** Set instead of the two above when scanning an additional media server */
+  mediaServerItem?: Pick<MediaServerItem, 'serverId' | 'itemId'>;
   imdbId?: string;
   serviceId?: number;
   externalServiceId?: number;
@@ -120,6 +123,7 @@ class BaseScanner<T> {
       mediaAddedAt,
       ratingKey,
       jellyfinMediaId,
+      mediaServerItem,
       imdbId,
       serviceId,
       externalServiceId,
@@ -196,6 +200,13 @@ class BaseScanner<T> {
         ) {
           existing[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId'] =
             jellyfinMediaId;
+          changedExisting = true;
+        }
+
+        if (
+          mediaServerItem &&
+          existing.addMediaServerItem({ ...mediaServerItem, is4k })
+        ) {
           changedExisting = true;
         }
 
@@ -290,6 +301,10 @@ class BaseScanner<T> {
             is4k && this.enable4kMovie ? jellyfinMediaId : undefined;
         }
 
+        if (mediaServerItem) {
+          newMedia.addMediaServerItem({ ...mediaServerItem, is4k });
+        }
+
         await mediaRepository.save(newMedia);
         this.log(`Saved new media: ${title}`);
       }
@@ -314,6 +329,7 @@ class BaseScanner<T> {
       mediaAddedAt,
       ratingKey,
       jellyfinMediaId,
+      mediaServerItem,
       serviceId,
       externalServiceId,
       externalServiceSlug,
@@ -479,6 +495,7 @@ class BaseScanner<T> {
 
       if (media) {
         media.addPlexRatingKey(ratingKey);
+        this.trackMediaServerItem(media, seasons, mediaServerItem);
         media.seasons = [...media.seasons, ...newSeasons];
 
         const newStandardSeasonsAvailable = (
@@ -663,10 +680,29 @@ class BaseScanner<T> {
                   : MediaStatus.UNKNOWN,
         });
         newMedia.addPlexRatingKey(ratingKey);
+        this.trackMediaServerItem(newMedia, seasons, mediaServerItem);
         await mediaRepository.save(newMedia);
         this.log(`Saved ${title}`);
       }
     });
+  }
+
+  private trackMediaServerItem(
+    media: Media,
+    seasons: ProcessableSeason[],
+    item: ProcessOptions['mediaServerItem']
+  ): void {
+    if (!item) {
+      return;
+    }
+
+    if (seasons.some((season) => season.episodes > 0)) {
+      media.addMediaServerItem({ ...item, is4k: false });
+    }
+
+    if (this.enable4kShow && seasons.some((season) => season.episodes4k > 0)) {
+      media.addMediaServerItem({ ...item, is4k: true });
+    }
   }
 
   private rollUpShowStatus(

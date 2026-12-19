@@ -12,16 +12,21 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
-import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
+import {
+  createJellyfinClient,
+  hasMediaServer,
+  isJellyfinType,
+} from '@server/lib/mediaServers';
 import type {
+  ProcessOptions,
   ProcessableSeason,
   RunnableScanner,
   StatusBase,
 } from '@server/lib/scanners/baseScanner';
 import BaseScanner from '@server/lib/scanners/baseScanner';
-import type { Library } from '@server/lib/settings';
+import type { AdditionalMediaServer, Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { getHostname } from '@server/utils/getHostname';
 import { uniqWith } from 'lodash';
@@ -36,6 +41,7 @@ class JellyfinScanner
   implements RunnableScanner<JellyfinSyncStatus>
 {
   private jfClient: JellyfinAPI;
+  private additionalServer?: AdditionalMediaServer;
   private libraries: Library[];
   private currentLibrary: Library;
   private isRecentOnly = false;
@@ -151,7 +157,7 @@ class JellyfinScanner
         await this.processMovie(tmdbId, {
           is4k: false,
           mediaAddedAt,
-          jellyfinMediaId: metadata.Id,
+          ...this.getItemReference(metadata.Id),
           imdbId,
           title: metadata.Name,
         });
@@ -161,7 +167,7 @@ class JellyfinScanner
         await this.processMovie(tmdbId, {
           is4k: true,
           mediaAddedAt,
-          jellyfinMediaId: metadata.Id,
+          ...this.getItemReference(metadata.Id),
           imdbId,
           title: metadata.Name,
         });
@@ -419,7 +425,7 @@ class JellyfinScanner
             mediaAddedAt: metadata.DateCreated
               ? new Date(metadata.DateCreated)
               : undefined,
-            jellyfinMediaId: Id,
+            ...this.getItemReference(Id),
             title: tvShow.name,
           }
         );
@@ -459,41 +465,76 @@ class JellyfinScanner
   public async run(): Promise<void> {
     const settings = getSettings();
 
-    if (
-      settings.main.mediaServerType != MediaServerType.JELLYFIN &&
-      settings.main.mediaServerType != MediaServerType.EMBY
-    ) {
+    if (!hasMediaServer(isJellyfinType)) {
       return;
     }
 
     const sessionId = this.startRun();
 
     try {
-      const userRepository = getRepository(User);
-      const admin = await userRepository.findOne({
-        where: { id: 1 },
-        select: ['id', 'jellyfinUserId', 'jellyfinDeviceId'],
-        order: { id: 'ASC' },
-      });
-
-      if (!admin) {
-        return this.log('No admin configured. Jellyfin sync skipped.', 'warn');
-      }
-
-      this.jfClient = new JellyfinAPI(
-        getHostname(),
-        settings.jellyfin.apiKey,
-        admin.jellyfinDeviceId
-      );
-
-      this.jfClient.setUserId(admin.jellyfinUserId ?? '');
-
-      this.libraries = settings.jellyfin.libraries.filter(
-        (library) => library.enabled
-      );
-
       await animeList.sync();
 
+      if (isJellyfinType(settings.main.mediaServerType)) {
+        const userRepository = getRepository(User);
+        const admin = await userRepository.findOne({
+          where: { id: 1 },
+          select: ['id', 'jellyfinUserId', 'jellyfinDeviceId'],
+          order: { id: 'ASC' },
+        });
+
+        if (!admin) {
+          return this.log(
+            'No admin configured. Jellyfin sync skipped.',
+            'warn'
+          );
+        }
+
+        const client = new JellyfinAPI(
+          getHostname(),
+          settings.jellyfin.apiKey,
+          admin.jellyfinDeviceId
+        );
+
+        client.setUserId(admin.jellyfinUserId ?? '');
+
+        await this.scanServer(client, settings.jellyfin.libraries, sessionId);
+      }
+
+      for (const server of settings.mediaServers) {
+        if (isJellyfinType(server.type)) {
+          await this.scanServer(
+            createJellyfinClient(server),
+            server.libraries,
+            sessionId,
+            server
+          );
+        }
+      }
+
+      this.log(
+        this.isRecentOnly
+          ? 'Recently Added Scan Complete'
+          : 'Full Scan Complete',
+        'info'
+      );
+    } catch (e) {
+      this.log('Sync interrupted', 'error', { errorMessage: e.message });
+    } finally {
+      this.endRun(sessionId);
+    }
+  }
+
+  private async scanServer(
+    jfClient: JellyfinAPI,
+    libraries: Library[],
+    sessionId: string,
+    additionalServer?: AdditionalMediaServer
+  ): Promise<void> {
+    this.jfClient = jfClient;
+    this.additionalServer = additionalServer;
+    this.libraries = libraries.filter((library) => library.enabled);
+
+    try {
       if (this.isRecentOnly) {
         for (const library of this.libraries) {
           this.currentLibrary = library;
@@ -530,18 +571,25 @@ class JellyfinScanner
           await this.loop(this.processItem.bind(this), { sessionId });
         }
       }
-
-      this.log(
-        this.isRecentOnly
-          ? 'Recently Added Scan Complete'
-          : 'Full Scan Complete',
-        'info'
-      );
     } catch (e) {
-      this.log('Sync interrupted', 'error', { errorMessage: e.message });
-    } finally {
-      this.endRun(sessionId);
+      if (!this.running || this.sessionId !== sessionId) {
+        throw e;
+      }
+
+      // One unreachable server must not keep the others from being scanned
+      this.log('Failed to scan Jellyfin server', 'error', {
+        server: additionalServer?.name ?? getSettings().jellyfin.name,
+        errorMessage: e.message || e.errorCode,
+      });
     }
+  }
+
+  private getItemReference(
+    itemId: string
+  ): Pick<ProcessOptions, 'jellyfinMediaId' | 'mediaServerItem'> {
+    return this.additionalServer
+      ? { mediaServerItem: { serverId: this.additionalServer.id, itemId } }
+      : { jellyfinMediaId: itemId };
   }
 
   public status(): JellyfinSyncStatus {

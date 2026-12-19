@@ -2,6 +2,7 @@ import Badge from '@app/components/Common/Badge';
 import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import SensitiveInput from '@app/components/Common/SensitiveInput';
+import AdditionalMediaServers from '@app/components/Settings/AdditionalMediaServers';
 import LibraryItem from '@app/components/Settings/LibraryItem';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -676,6 +677,7 @@ const SettingsJellyfin: React.FC<SettingsJellyfinProps> = ({
           );
         }}
       </Formik>
+      {!isSetupSettings && <AdditionalMediaServers />}
     </>
   );
 };

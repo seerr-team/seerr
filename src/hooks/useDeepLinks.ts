@@ -9,6 +9,10 @@ interface useDeepLinksProps {
   iOSPlexUrl4k?: string;
 }
 
+export const isIOS = (): boolean =>
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1);
+
 const useDeepLinks = ({
   mediaUrl,
   mediaUrl4k,
@@ -22,8 +26,7 @@ const useDeepLinks = ({
   useEffect(() => {
     if (
       settings.currentSettings.mediaServerType === MediaServerType.PLEX &&
-      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1))
+      isIOS()
     ) {
       setReturnedMediaUrl(iOSPlexUrl);
       setReturnedMediaUrl4k(iOSPlexUrl4k);

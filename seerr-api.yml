@@ -539,6 +539,53 @@ components:
         serverID:
           type: string
           readOnly: true
+    AdditionalMediaServer:
+      type: object
+      properties:
+        id:
+          type: string
+          readOnly: true
+        type:
+          type: number
+          enum: [1, 2, 3]
+          description: 1 for Plex, 2 for Jellyfin and 3 for Emby
+          example: 2
+        name:
+          type: string
+          example: 'Living Room'
+          readOnly: true
+        serverId:
+          type: string
+          readOnly: true
+        ip:
+          type: string
+          example: '127.0.0.1'
+        port:
+          type: number
+          example: 8096
+        useSsl:
+          type: boolean
+        urlBase:
+          type: string
+          example: '/jellyfin'
+        externalUrl:
+          type: string
+          example: 'https://jellyfin.example.com'
+        token:
+          type: string
+          description: Jellyfin/Emby API key or Plex token. Plex uses the token of the Seerr owner when empty.
+        userId:
+          type: string
+          readOnly: true
+        libraries:
+          type: array
+          readOnly: true
+          items:
+            $ref: '#/components/schemas/PlexLibrary'
+      required:
+        - type
+        - ip
+        - port
     MetadataSettings:
       type: object
       properties:
@@ -2711,6 +2758,167 @@ paths:
                       type: string
                     thumb:
                       type: string
+  /settings/mediaservers:
+    get:
+      summary: Get additional media servers
+      description: Returns the media servers used next to the primary one in a JSON array.
+      tags:
+        - settings
+      responses:
+        '200':
+          description: 'Media servers returned'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdditionalMediaServer'
+    post:
+      summary: Add a media server
+      description: Connects to a media server and adds it next to the primary one.
+      tags:
+        - settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdditionalMediaServer'
+      responses:
+        '201':
+          description: 'Media server added'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdditionalMediaServer'
+        '400':
+          description: 'Invalid request body'
+        '409':
+          description: 'Media server is already configured'
+        '502':
+          description: 'Unable to connect to media server'
+  /settings/mediaservers/{mediaServerId}:
+    put:
+      summary: Update a media server
+      description: Updates an additional media server with the provided values.
+      tags:
+        - settings
+      parameters:
+        - in: path
+          name: mediaServerId
+          required: true
+          schema:
+            type: string
+          description: Media server ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdditionalMediaServer'
+      responses:
+        '200':
+          description: 'Media server updated'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdditionalMediaServer'
+        '400':
+          description: 'Invalid request body'
+        '404':
+          description: 'Media server not found'
+        '409':
+          description: 'Media server is already configured'
+        '502':
+          description: 'Unable to connect to media server'
+    delete:
+      summary: Delete a media server
+      description: Removes an additional media server.
+      tags:
+        - settings
+      parameters:
+        - in: path
+          name: mediaServerId
+          required: true
+          schema:
+            type: string
+          description: Media server ID
+      responses:
+        '200':
+          description: 'Media server removed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdditionalMediaServer'
+        '404':
+          description: 'Media server not found'
+  /settings/mediaservers/{mediaServerId}/library/sync:
+    post:
+      summary: Sync libraries of a media server
+      description: Fetches the current libraries from the media server. Enabled flags are preserved.
+      tags:
+        - settings
+      parameters:
+        - in: path
+          name: mediaServerId
+          required: true
+          schema:
+            type: string
+          description: Media server ID
+      responses:
+        '200':
+          description: 'Libraries returned'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlexLibrary'
+        '404':
+          description: 'Media server not found'
+        '502':
+          description: 'Unable to connect to media server'
+  /settings/mediaservers/{mediaServerId}/library/{libraryId}:
+    put:
+      summary: Update a library of a media server
+      description: Enables or disables a library of an additional media server.
+      tags:
+        - settings
+      parameters:
+        - in: path
+          name: mediaServerId
+          required: true
+          schema:
+            type: string
+          description: Media server ID
+        - in: path
+          name: libraryId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - enabled
+              properties:
+                enabled:
+                  type: boolean
+                  example: true
+      responses:
+        '200':
+          description: 'Library returned'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlexLibrary'
+        '400':
+          description: 'Invalid request body'
+        '404':
+          description: 'Library does not exist'
   /settings/metadatas:
     get:
       summary: Get Metadata settings
