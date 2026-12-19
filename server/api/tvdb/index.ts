@@ -308,14 +308,16 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       .sort((a, b) => a.number - b.number)
       .map((season) => {
         // the season record's own year is null on this endpoint
-        const years = tvdbData.episodes
-          .filter((episode) => episode.seasonNumber === season.number)
-          .map((episode) => Number(episode.aired?.slice(0, 4)))
-          .filter((year) => !!year);
+        const airDates = tvdbData.episodes
+          .filter(
+            (episode) => episode.seasonNumber === season.number && episode.aired
+          )
+          .map((episode) => episode.aired)
+          .sort();
 
         return {
           seasonNumber: season.number,
-          year: years.length ? Math.min(...years) : null,
+          firstAired: airDates[0] ?? null,
         };
       });
   }
@@ -340,11 +342,8 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
     tmdbTvShow: TmdbTvDetails,
     tvdbId: ValidTvdbId
   ): Promise<TmdbTvDetails> {
-    const show = {
-      ...tmdbTvShow,
-      external_ids: { ...tmdbTvShow.external_ids, tvdb_id: tvdbId },
-    };
-
+    // without TheTVDB's seasons the show goes back untouched, so a missing TVDB ID
+    // tells callers the season numbers are TMDB's
     try {
       await this.refreshToken();
 
@@ -352,15 +351,19 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       const seasons = this.processSeasons(tvdbData);
 
       if (!seasons.length) {
-        return show;
+        return tmdbTvShow;
       }
 
-      return { ...show, seasons };
+      return {
+        ...tmdbTvShow,
+        external_ids: { ...tmdbTvShow.external_ids, tvdb_id: tvdbId },
+        seasons,
+      };
     } catch (error) {
       logger.error(
         `Failed to enrich TMDB show with TVDB data: ${error.message}`
       );
-      return show;
+      return tmdbTvShow;
     }
   }
 

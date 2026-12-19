@@ -41,7 +41,7 @@ export const TVDB_SOURCE_TYPE_TMDB_TV = 12;
 
 export interface TvdbOfficialSeason {
   seasonNumber: number;
-  year: number | null;
+  firstAired: string | null;
 }
 
 export interface TvdbSeriesBaseRecord {

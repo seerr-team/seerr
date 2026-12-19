@@ -135,7 +135,7 @@ describe('Tvdb getOfficialSeasons', () => {
 
   const endpoint = '/series/184871/extended?meta=episodes&short=true';
 
-  it('derives each official season year from its earliest episode', async () => {
+  it('takes each official season first air date from its earliest episode', async () => {
     stubApi({
       [endpoint]: {
         data: {
@@ -156,8 +156,8 @@ describe('Tvdb getOfficialSeasons', () => {
     });
 
     assert.deepStrictEqual(await new Tvdb().getOfficialSeasons(184871), [
-      { seasonNumber: 1, year: 2020 },
-      { seasonNumber: 2, year: 2021 },
+      { seasonNumber: 1, firstAired: '2020-09-22' },
+      { seasonNumber: 2, firstAired: '2021-09-21' },
     ]);
   });
 
