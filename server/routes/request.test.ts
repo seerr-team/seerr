@@ -1145,6 +1145,9 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     const pending = await seedRequest(MediaRequestStatus.PENDING, {
       serverId: 999,
     });
+    await getRepository(Media).update(pending.media.id, {
+      status: MediaStatus.PENDING,
+    });
     const admin = await loginAs('admin@seerr.dev', 'test1234');
 
     const res = await admin.post(`/request/${pending.id}/approve`);
@@ -1158,7 +1161,7 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     const media = await getRepository(Media).findOneOrFail({
       where: { id: pending.media.id },
     });
-    assert.strictEqual(media.status, MediaStatus.UNKNOWN);
+    assert.strictEqual(media.status, MediaStatus.PROCESSING);
 
     assert.ok(failedNotificationSent());
   });
@@ -1425,6 +1428,56 @@ describe('POST /request/:requestId/:status, unresolved *arr server', () => {
     assert.strictEqual(persisted.status, MediaRequestStatus.FAILED);
 
     assert.ok(failedNotificationSent());
+  });
+
+  it('keeps a series with a failed request requested when another request is declined', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const failing = await seedPendingTvRequest(MediaRequestStatus.PENDING, {
+      serverId: 0,
+    });
+    await getRepository(Media).update(failing.media.id, {
+      status: MediaStatus.PENDING,
+    });
+    const other = await getRepository(MediaRequest).save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.PENDING,
+        media: failing.media,
+        requestedBy: failing.requestedBy,
+        is4k: false,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 2,
+            status: MediaRequestStatus.PENDING,
+          }),
+        ],
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    assert.strictEqual(
+      (await admin.post(`/request/${failing.id}/approve`)).status,
+      200
+    );
+    assert.strictEqual(
+      (
+        await getRepository(MediaRequest).findOneOrFail({
+          where: { id: failing.id },
+        })
+      ).status,
+      MediaRequestStatus.FAILED
+    );
+    assert.strictEqual(
+      (await admin.post(`/request/${other.id}/decline`)).status,
+      200
+    );
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { id: failing.media.id },
+    });
+    assert.strictEqual(media.status, MediaStatus.PROCESSING);
   });
 
   it('does not fail a movie request without an override when the last Radarr server is deleted (silent skip preserved)', async () => {
@@ -2406,5 +2459,122 @@ describe('DELETE /request/:requestId, orphaned season status reset', () => {
     const updated = await mediaRepo.findOneOrFail({ where: { id: media.id } });
     assert.strictEqual(updated.seasons[0].status, MediaStatus.UNKNOWN);
     assert.strictEqual(updated.seasons[0].status4k, MediaStatus.PROCESSING);
+  });
+});
+
+describe('POST /request (tv), TVDB ID backfill', () => {
+  async function seedUntrackedShow(tmdbId: number, tvdbId?: number) {
+    return getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.TV,
+        tmdbId,
+        tvdbId,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+      })
+    );
+  }
+
+  it('stores a manually supplied TVDB ID on already-tracked media', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const media = await seedUntrackedShow(88010);
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88010,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 201);
+
+    const updated = await getRepository(Media).findOneOrFail({
+      where: { id: media.id },
+    });
+    assert.strictEqual(updated.tvdbId, 184871);
+  });
+
+  it('creates untracked media without the TVDB ID when another row owns it', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    await seedUntrackedShow(87012, 184871);
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 34549,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 201);
+
+    const created = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: 34549 },
+    });
+    assert.strictEqual(created.tvdbId, null);
+  });
+
+  it('skips the backfill when another media row already owns the TVDB ID', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    await seedUntrackedShow(88011, 184871);
+    const media = await seedUntrackedShow(88012);
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88012,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 201);
+
+    const updated = await getRepository(Media).findOneOrFail({
+      where: { id: media.id },
+    });
+    assert.strictEqual(updated.tvdbId, null);
+  });
+
+  it('does not store the TVDB ID from a request with no seasons left to request', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const media = await getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.TV,
+        tmdbId: 88014,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+        seasons: [
+          new Season({
+            seasonNumber: 1,
+            status: MediaStatus.AVAILABLE,
+            status4k: MediaStatus.UNKNOWN,
+          }),
+        ],
+      })
+    );
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88014,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 202);
+
+    const updated = await getRepository(Media).findOneOrFail({
+      where: { id: media.id },
+    });
+    assert.strictEqual(updated.tvdbId, null);
   });
 });

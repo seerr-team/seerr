@@ -36,6 +36,8 @@ class SonarrScanner
   private sonarrApi: SonarrAPI;
   private scannedTvdbIds: Set<number> = new Set();
   private scanned4kTvdbIds: Set<number> = new Set();
+  // series IDs repeat across servers, so each is keyed with its server's ID
+  private scannedSeriesIds: Set<string> = new Set();
   // Season numbers keyed on tmdbId, as media.tvdbId can be null. Excludes unmonitored seasons.
   private processingTmdbIds: Map<number, Set<number>> = new Map();
   private processing4kTmdbIds: Map<number, Set<number>> = new Map();
@@ -67,6 +69,7 @@ class SonarrScanner
     const sessionId = this.startRun();
     this.scannedTvdbIds.clear();
     this.scanned4kTvdbIds.clear();
+    this.scannedSeriesIds.clear();
     this.processingTmdbIds.clear();
     this.processing4kTmdbIds.clear();
     this.failedTvdbIds.clear();
@@ -185,6 +188,7 @@ class SonarrScanner
     } else {
       this.scannedTvdbIds.add(sonarrSeries.tvdbId);
     }
+    this.scannedSeriesIds.add(`${this.currentServer.id}-${sonarrSeries.id}`);
 
     try {
       const mediaRepository = getRepository(Media);
@@ -319,33 +323,103 @@ class SonarrScanner
     return false;
   }
 
+  private async existsOnServer(
+    serverId: number,
+    seriesId: number,
+    is4k: boolean
+  ): Promise<boolean> {
+    // cleanup only runs once every server of the tier was scanned, so any other server is unconfirmed
+    const server = this.servers.find(
+      (server) =>
+        server.id === serverId &&
+        server.syncEnabled &&
+        (this.enable4kShow && server.is4k) === is4k
+    );
+
+    if (!server) {
+      return true;
+    }
+
+    try {
+      const api = new SonarrAPI({
+        apiKey: server.apiKey,
+        url: SonarrAPI.buildUrl(server, '/api/v3'),
+      });
+      await api.getSeriesById(seriesId);
+
+      return true;
+    } catch (e) {
+      // a connection error can mention 404 in its address, so only the wrapped response status counts
+      if (e.cause?.response?.status === 404) {
+        return false;
+      }
+
+      this.log(
+        `Could not confirm series ${seriesId} against Sonarr server ${server.name}. Skipping cleanup for it.`,
+        'warn',
+        { errorMessage: e.message }
+      );
+      return true;
+    }
+  }
+
+  private async isOrphaned(media: Media, is4k: boolean): Promise<boolean> {
+    if (media.tvdbId) {
+      return (
+        !(is4k ? this.scanned4kTvdbIds : this.scannedTvdbIds).has(
+          media.tvdbId
+        ) && !(await this.existsInAnyServer(media.tvdbId, is4k))
+      );
+    }
+
+    // a title sent while another row held its TVDB ID is linked only by server and series ID
+    const serverId = is4k ? media.serviceId4k : media.serviceId;
+    const seriesId = is4k ? media.externalServiceId4k : media.externalServiceId;
+
+    if (serverId == null || seriesId == null) {
+      return false;
+    }
+
+    return (
+      !this.scannedSeriesIds.has(`${serverId}-${seriesId}`) &&
+      !(await this.existsOnServer(serverId, seriesId, is4k))
+    );
+  }
+
   private async cleanupOrphanedShows(): Promise<void> {
     const mediaRepository = getRepository(Media);
 
     if (this.didScanStandard) {
       const processingShows = await mediaRepository.find({
         where: { mediaType: MediaType.TV, status: MediaStatus.PROCESSING },
-        relations: { seasons: true, requests: true },
+        relations: { seasons: true, requests: { seasons: true } },
       });
 
       for (const media of processingShows) {
-        if (media.tvdbId && !this.scannedTvdbIds.has(media.tvdbId)) {
-          if (await this.existsInAnyServer(media.tvdbId, false)) {
-            continue;
-          }
+        if (await this.isOrphaned(media, false)) {
+          const keepTitle = this.hasFailedRequest(media, false);
+          const failedSeasons = this.failedRequestSeasons(media, false);
 
-          media.status = MediaStatus.UNKNOWN;
+          if (!keepTitle) {
+            media.status = MediaStatus.UNKNOWN;
+          }
           for (const season of media.seasons) {
-            if (season.status === MediaStatus.PROCESSING) {
+            if (
+              season.status === MediaStatus.PROCESSING &&
+              !failedSeasons.has(season.seasonNumber)
+            ) {
               season.status = MediaStatus.UNKNOWN;
             }
           }
           await mediaRepository.save(media);
+
+          if (!keepTitle) {
+            this.log(
+              `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
+              'info'
+            );
+          }
           await this.declineOrphanedRequests(media, false);
-          this.log(
-            `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
-            'info'
-          );
         }
       }
     } else {
@@ -358,27 +432,34 @@ class SonarrScanner
     if (this.didScan4k) {
       const processing4kShows = await mediaRepository.find({
         where: { mediaType: MediaType.TV, status4k: MediaStatus.PROCESSING },
-        relations: { seasons: true, requests: true },
+        relations: { seasons: true, requests: { seasons: true } },
       });
 
       for (const media of processing4kShows) {
-        if (media.tvdbId && !this.scanned4kTvdbIds.has(media.tvdbId)) {
-          if (await this.existsInAnyServer(media.tvdbId, true)) {
-            continue;
-          }
+        if (await this.isOrphaned(media, true)) {
+          const keepTitle = this.hasFailedRequest(media, true);
+          const failedSeasons = this.failedRequestSeasons(media, true);
 
-          media.status4k = MediaStatus.UNKNOWN;
+          if (!keepTitle) {
+            media.status4k = MediaStatus.UNKNOWN;
+          }
           for (const season of media.seasons) {
-            if (season.status4k === MediaStatus.PROCESSING) {
+            if (
+              season.status4k === MediaStatus.PROCESSING &&
+              !failedSeasons.has(season.seasonNumber)
+            ) {
               season.status4k = MediaStatus.UNKNOWN;
             }
           }
           await mediaRepository.save(media);
+
+          if (!keepTitle) {
+            this.log(
+              `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
+              'info'
+            );
+          }
           await this.declineOrphanedRequests(media, true);
-          this.log(
-            `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
-            'info'
-          );
         }
       }
     } else if (this.enable4kShow) {

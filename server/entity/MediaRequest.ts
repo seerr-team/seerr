@@ -1,4 +1,6 @@
+import { getMetadataProvider } from '@server/api/metadata';
 import TheMovieDb from '@server/api/themoviedb';
+import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -30,6 +32,7 @@ import {
   PrimaryGeneratedColumn,
   RelationCount,
   UpdateDateColumn,
+  type Repository,
 } from 'typeorm';
 import Media from './Media';
 import SeasonRequest from './SeasonRequest';
@@ -69,6 +72,39 @@ export class MediaRequest {
         MediaRequest.createRequest(body, user, options)
       )
     );
+  }
+
+  private static async saveMediaDroppingTvdbIdOnConflict(
+    mediaRepository: Repository<Media>,
+    media: Media
+  ): Promise<void> {
+    try {
+      await mediaRepository.save(media);
+    } catch (e) {
+      if (!media.tvdbId) {
+        throw e;
+      }
+
+      const owner = await mediaRepository.findOne({
+        where: { tvdbId: media.tvdbId },
+      });
+
+      // a transient failure leaves the ID unowned, and dropping it there would
+      // persist NULL over a valid one
+      if (!owner || owner.id === media.id) {
+        throw e;
+      }
+
+      logger.warn('Dropped TVDB ID after a conflict on save', {
+        label: 'Media Request',
+        tmdbId: media.tmdbId,
+        tvdbId: media.tvdbId,
+        errorMessage: e instanceof Error ? e.message : String(e),
+      });
+
+      media.tvdbId = undefined;
+      await mediaRepository.save(media);
+    }
   }
 
   private static async createRequest(
@@ -180,9 +216,27 @@ export class MediaRequest {
     });
 
     if (!media) {
+      let tvdbId = requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
+
+      if (tvdbId) {
+        const conflict = await mediaRepository.findOne({ where: { tvdbId } });
+
+        if (conflict) {
+          logger.info(
+            'Skipped TVDB ID on new media, already owned by another media row',
+            {
+              label: 'Media Request',
+              tmdbId: tmdbMedia.id,
+              tvdbId,
+            }
+          );
+          tvdbId = undefined;
+        }
+      }
+
       media = new Media({
         tmdbId: tmdbMedia.id,
-        tvdbId: requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id,
+        tvdbId,
         status: !requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         status4k: requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         mediaType: requestBody.mediaType,
@@ -330,7 +384,10 @@ export class MediaRequest {
     }
 
     if (requestBody.mediaType === MediaType.MOVIE) {
-      await mediaRepository.save(media);
+      await MediaRequest.saveMediaDroppingTvdbIdOnConflict(
+        mediaRepository,
+        media
+      );
 
       const request = new MediaRequest({
         type: MediaType.MOVIE,
@@ -380,15 +437,29 @@ export class MediaRequest {
       const tmdbMediaShow = tmdbMedia as Awaited<
         ReturnType<typeof tmdb.getTvShow>
       >;
-      let requestedSeasons =
-        requestBody.seasons === 'all'
-          ? tmdbMediaShow.seasons
-              .filter(
-                (season) =>
-                  season.season_number !== 0 && season.episode_count > 0
-              )
-              .map((season) => season.season_number)
-          : (requestBody.seasons as number[]);
+      let requestedSeasons: number[];
+
+      if (requestBody.seasons === 'all') {
+        const isAnime = tmdbMediaShow.keywords.results.some(
+          (keyword) => keyword.id === ANIME_KEYWORD_ID
+        );
+        // the details page lists the provider's seasons, so 'all' follows its numbering
+        const metadataProvider = await getMetadataProvider(
+          isAnime ? 'anime' : 'tv'
+        );
+        const show = await metadataProvider.getTvShow({
+          tvId: tmdbMediaShow.id,
+        });
+
+        requestedSeasons = show.seasons
+          .filter(
+            (season) => season.season_number !== 0 && season.episode_count > 0
+          )
+          .map((season) => season.season_number);
+      } else {
+        requestedSeasons = requestBody.seasons as number[];
+      }
+
       if (!settings.main.enableSpecialEpisodes) {
         requestedSeasons = requestedSeasons.filter((sn) => sn > 0);
       }
@@ -445,7 +516,49 @@ export class MediaRequest {
         throw new QuotaRestrictedError('Series Quota exceeded.');
       }
 
-      await mediaRepository.save(media);
+      // only a request that passed validation may give an existing title its TVDB ID
+      if (media.id) {
+        const resolvedTvdbId =
+          media.tvdbId ?? requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
+
+        if (resolvedTvdbId && resolvedTvdbId !== media.tvdbId) {
+          const conflict = await mediaRepository.findOne({
+            where: { tvdbId: resolvedTvdbId },
+          });
+
+          // written on its own so a unique violation cannot take the status
+          // changes above down with it
+          if (!conflict) {
+            try {
+              await mediaRepository.update(media.id, {
+                tvdbId: resolvedTvdbId,
+              });
+              media.tvdbId = resolvedTvdbId;
+            } catch (e) {
+              logger.warn('Failed to persist TVDB ID for existing media', {
+                label: 'Media Request',
+                mediaId: media.id,
+                tvdbId: resolvedTvdbId,
+                errorMessage: e instanceof Error ? e.message : String(e),
+              });
+            }
+          } else {
+            logger.info(
+              'Skipped TVDB ID backfill, already owned by another media row',
+              {
+                label: 'Media Request',
+                mediaId: media.id,
+                tvdbId: resolvedTvdbId,
+              }
+            );
+          }
+        }
+      }
+
+      await MediaRequest.saveMediaDroppingTvdbIdOnConflict(
+        mediaRepository,
+        media
+      );
 
       const request = new MediaRequest({
         type: MediaType.TV,
