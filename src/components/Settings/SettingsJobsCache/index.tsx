@@ -450,7 +450,7 @@ const SettingsJobs = () => {
                         })
                       }
                     >
-                      {[1, 2, 3, 4, 6, 8, 12, 24, 48, 72].map((v) => (
+                      {[1, 2, 3, 4, 6, 8, 12, 24].map((v) => (
                         <option value={v} key={`jobScheduleHours-${v}`}>
                           {intl.formatMessage(
                             messages.editJobScheduleSelectorHours,
