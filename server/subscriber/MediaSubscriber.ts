@@ -84,6 +84,11 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
 
           // Sequential on purpose as these saves share the transaction's connection
           for (const requestSeason of request.seasons) {
+            if (requestSeason.status === MediaRequestStatus.COMPLETED) {
+              allSeasonResults.push(true);
+              continue;
+            }
+
             const matchingSeason = event.seasons.find(
               (mediaSeason) =>
                 mediaSeason.seasonNumber === requestSeason.seasonNumber
@@ -107,8 +112,7 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
               currentSeasonStatus !== previousSeasonStatus;
 
             const shouldUpdate =
-              (hasStatusChanged ||
-                requestSeason.status === MediaRequestStatus.COMPLETED) &&
+              hasStatusChanged &&
               (currentSeasonStatus === MediaStatus.AVAILABLE ||
                 currentSeasonStatus === MediaStatus.DELETED);
 

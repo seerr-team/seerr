@@ -14,6 +14,7 @@ import {
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import { MediaRequest } from '@server/entity/MediaRequest';
+import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
@@ -145,5 +146,70 @@ describe('MediaSubscriber', () => {
     for (const season of persisted.seasons) {
       assert.strictEqual(season.status, MediaRequestStatus.COMPLETED);
     }
+  });
+
+  it('completes a tv request when its last season becomes available', async (t) => {
+    const mediaRepo = getRepository(Media);
+    const requestRepo = getRepository(MediaRequest);
+
+    const requestedBy = await getRepository(User).findOneOrFail({
+      where: { email: 'demo@seerr.dev' },
+    });
+
+    const media = await mediaRepo.save(
+      new Media({
+        mediaType: MediaType.TV,
+        tmdbId: 67890,
+        status: MediaStatus.PARTIALLY_AVAILABLE,
+        status4k: MediaStatus.UNKNOWN,
+        seasons: [1, 2].map(
+          (seasonNumber) =>
+            new Season({
+              seasonNumber,
+              status: MediaStatus.PARTIALLY_AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            })
+        ),
+      })
+    );
+
+    t.mock.method(
+      MediaRequestSubscriber.prototype,
+      'sendToSonarr',
+      async () => false
+    );
+    t.mock.method(MediaRequest, 'sendNotification', async () => undefined);
+
+    const approved = await requestRepo.save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.APPROVED,
+        media,
+        requestedBy,
+        is4k: false,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 1,
+            status: MediaRequestStatus.COMPLETED,
+          }),
+          new SeasonRequest({
+            seasonNumber: 2,
+            status: MediaRequestStatus.APPROVED,
+          }),
+        ],
+      })
+    );
+
+    const current = await mediaRepo.findOneOrFail({ where: { id: media.id } });
+    const season2 = current.seasons.find((season) => season.seasonNumber === 2);
+    assert.ok(season2);
+    season2.status = MediaStatus.AVAILABLE;
+    current.lastSeasonChange = new Date();
+    await mediaRepo.save(current);
+
+    const persisted = await requestRepo.findOneOrFail({
+      where: { id: approved.id },
+    });
+    assert.strictEqual(persisted.status, MediaRequestStatus.COMPLETED);
   });
 });
