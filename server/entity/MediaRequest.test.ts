@@ -40,9 +40,11 @@ const externalApiGetMock = mock.method(
     return {
       id: tmdbId,
       external_ids: {},
-      keywords: {
-        results: tmdbId === ANIME_SHOW_ID ? [{ id: ANIME_KEYWORD_ID }] : [],
-      },
+      keywords: endpoint.startsWith('/movie')
+        ? { keywords: [] }
+        : {
+            results: tmdbId === ANIME_SHOW_ID ? [{ id: ANIME_KEYWORD_ID }] : [],
+          },
       seasons: [
         { season_number: 1, episode_count: 10 },
         { season_number: 2, episode_count: 10 },
