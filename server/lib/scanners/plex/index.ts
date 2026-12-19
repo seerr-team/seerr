@@ -20,6 +20,10 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import {
+  getUnignoredPlexMedia,
+  hasIgnoredPathPatterns,
+} from '@server/utils/mediaFilter';
 import { uniqWith } from 'lodash';
 
 const imdbRegex = new RegExp(/imdb:\/\/(tt[0-9]+)/);
@@ -228,11 +232,18 @@ class PlexScanner
   }
 
   private async processPlexMovie(plexitem: PlexLibraryItem) {
+    const media = getUnignoredPlexMedia(plexitem.Media);
+    // Unanalyzed movies (empty Media) are still added, as before
+    if (plexitem.Media?.length && media.length === 0) {
+      this.log(
+        `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
+      );
+      return;
+    }
+
     const mediaIds = await this.getMediaIds(plexitem);
 
-    const has4k = plexitem.Media.some(
-      (media) => media.videoResolution === '4k'
-    );
+    const has4k = media.some((mediaItem) => mediaItem.videoResolution === '4k');
 
     await this.processMovie(mediaIds.tmdbId, {
       is4k: has4k && this.enable4kMovie,
@@ -246,9 +257,16 @@ class PlexScanner
     plexitem: PlexMetadata,
     tmdbId: number
   ) {
-    const has4k = plexitem.Media.some(
-      (media) => media.videoResolution === '4k'
-    );
+    const media = getUnignoredPlexMedia(plexitem.Media);
+    // Unanalyzed movies (empty Media) are still added, as before
+    if (plexitem.Media?.length && media.length === 0) {
+      this.log(
+        `Skipping movie ${plexitem.title} (file path matched ignore pattern)`
+      );
+      return;
+    }
+
+    const has4k = media.some((mediaItem) => mediaItem.videoResolution === '4k');
 
     await this.processMovie(tmdbId, {
       is4k: has4k && this.enable4kMovie,
@@ -326,6 +344,8 @@ class PlexScanner
     const processableSeasons: ProcessableSeason[] = [];
 
     const settings = getSettings();
+    let hasKeptEpisodes = false;
+
     const filteredSeasons = settings.main.enableSpecialEpisodes
       ? seasons
       : seasons.filter((sn) => sn.season_number !== 0);
@@ -337,20 +357,32 @@ class PlexScanner
 
       if (matchedPlexSeason) {
         // If we have a matched Plex season, get its children metadata so we can check details
-        const episodes = await this.plexClient.getChildrenMetadata(
+        const allEpisodes = await this.plexClient.getChildrenMetadata(
           matchedPlexSeason.ratingKey
         );
+
+        // Unanalyzed episodes (no Media) are kept, as without patterns
+        const episodes = allEpisodes
+          .map((episode) => ({
+            episode,
+            media: episode.Media && getUnignoredPlexMedia(episode.Media),
+          }))
+          .filter(
+            ({ episode, media }) => !episode.Media?.length || media.length > 0
+          );
+        hasKeptEpisodes ||= episodes.length > 0;
+
         // Total episodes that are in standard definition (not 4k)
-        const totalStandard = episodes.filter((episode) =>
+        const totalStandard = episodes.filter(({ media }) =>
           !this.enable4kShow
             ? true
-            : episode.Media.some((media) => media.videoResolution !== '4k')
+            : media.some((mediaItem) => mediaItem.videoResolution !== '4k')
         ).length;
 
         // Total episodes that are in 4k
         const total4k = this.enable4kShow
-          ? episodes.filter((episode) =>
-              episode.Media.some((media) => media.videoResolution === '4k')
+          ? episodes.filter(({ media }) =>
+              media.some((mediaItem) => mediaItem.videoResolution === '4k')
             ).length
           : 0;
 
@@ -370,6 +402,17 @@ class PlexScanner
       }
     }
 
+    if (
+      !hasKeptEpisodes &&
+      hasIgnoredPathPatterns() &&
+      (await this.hasOnlyIgnoredFiles(metadata.Children?.Metadata ?? []))
+    ) {
+      this.log(
+        `Skipping show ${metadata.title} (every file matched an ignore pattern)`
+      );
+      return;
+    }
+
     await this.processShow(
       mediaIds.tmdbId,
       mediaIds.tvdbId ?? tvShow.external_ids.tvdb_id,
@@ -380,6 +423,33 @@ class PlexScanner
         title: metadata.title,
       }
     );
+  }
+
+  // Whether the show has files and every one of them is ignored. Checks every
+  // season Plex lists, since placeholders can sit in seasons the scan skips
+  // (Agregarr puts TV trailers in Season 00). Unanalyzed episodes keep it.
+  private async hasOnlyIgnoredFiles(seasons: PlexMetadata[]): Promise<boolean> {
+    let hasFiles = false;
+
+    for (const season of seasons) {
+      const episodes = await this.plexClient.getChildrenMetadata(
+        season.ratingKey
+      );
+
+      for (const episode of episodes) {
+        if (!episode.Media?.length) {
+          return false;
+        }
+
+        if (getUnignoredPlexMedia(episode.Media).length > 0) {
+          return false;
+        }
+
+        hasFiles = true;
+      }
+    }
+
+    return hasFiles;
   }
 
   private async getMediaIds(plexitem: PlexLibraryItem): Promise<MediaIds> {
@@ -547,7 +617,16 @@ class PlexScanner
         season.ratingKey
       );
       if (episodes) {
-        await this.processPlexMovieByTmdbId(episodes[0], tmdbId);
+        // Unanalyzed episodes (no Media) are still candidates, as before
+        const candidateEpisode = episodes.find(
+          (episode) =>
+            !episode.Media?.length ||
+            getUnignoredPlexMedia(episode.Media).length > 0
+        );
+
+        if (candidateEpisode) {
+          await this.processPlexMovieByTmdbId(candidateEpisode, tmdbId);
+        }
       }
     }
   }
@@ -563,6 +642,12 @@ class PlexScanner
       );
       if (episodes) {
         for (const episode of episodes) {
+          if (
+            episode.Media?.length &&
+            getUnignoredPlexMedia(episode.Media).length === 0
+          ) {
+            continue;
+          }
           const special = animeList.getSpecialEpisode(tvdbId, episode.index);
           if (special) {
             if (special.tmdbId) {
