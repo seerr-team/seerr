@@ -579,6 +579,18 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       entity.type === MediaType.TV
     ) {
       try {
+        // Resending completed seasons makes Sonarr re-monitor and search deleted ones
+        if (
+          entity.seasons?.length > 0 &&
+          entity.seasons.every(
+            (season) => season.status === MediaRequestStatus.COMPLETED
+          )
+        ) {
+          entity.status = MediaRequestStatus.COMPLETED;
+          await manager.getRepository(MediaRequest).save(entity);
+          return true;
+        }
+
         const mediaRepository = manager.getRepository(Media);
         const settings = getSettings();
         if (settings.sonarr.length === 0 && !settings.sonarr[0]) {
@@ -824,7 +836,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           rootFolderPath: rootFolder,
           title: series.name,
           tvdbid: tvdbId,
-          seasons: entity.seasons.map((season) => season.seasonNumber),
+          seasons: entity.seasons
+            .filter((season) => season.status !== MediaRequestStatus.COMPLETED)
+            .map((season) => season.seasonNumber),
           seasonFolder: sonarrSettings.enableSeasonFolders,
           seriesType,
           tags,
@@ -1074,6 +1088,10 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       entity.status === MediaRequestStatus.APPROVED
     ) {
       for (const season of entity.seasons) {
+        if (season.status === MediaRequestStatus.COMPLETED) {
+          continue;
+        }
+
         season.status = MediaRequestStatus.APPROVED;
         await seasonRequestRepository.save(season);
       }
