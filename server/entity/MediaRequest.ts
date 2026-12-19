@@ -413,9 +413,11 @@ export class MediaRequest {
               request.status !== MediaRequestStatus.COMPLETED
           )
           .reduce((seasons, request) => {
-            const combinedSeasons = request.seasons.map(
-              (season) => season.seasonNumber
-            );
+            const combinedSeasons = request.seasons
+              .filter(
+                (season) => season.status !== MediaRequestStatus.COMPLETED
+              )
+              .map((season) => season.seasonNumber);
 
             return [...seasons, ...combinedSeasons];
           }, [] as number[]);
