@@ -4,15 +4,16 @@ const clickFirstTitleCardInSlider = (sliderTitle: string): void => {
     .find('[data-testid=title-card]')
     .first()
     .trigger('mouseover')
-    .find('[data-testid=title-card-title]')
-    .invoke('text')
-    .then((text) => {
+    .find('a')
+    .invoke('attr', 'href')
+    .then((href) => {
       cy.contains('.slider-header', sliderTitle)
         .next('[data-testid=media-slider]')
         .find('[data-testid=title-card]')
         .first()
         .click();
-      cy.get('[data-testid=media-title]').should('contain', text);
+      cy.location('pathname').should('eq', href);
+      cy.get('[data-testid=media-title]').should('not.be.empty');
     });
 };
 
