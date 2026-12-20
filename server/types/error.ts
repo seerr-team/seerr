@@ -5,7 +5,7 @@ export class ApiError extends Error {
     public statusCode: number,
     public errorCode: ApiErrorCode
   ) {
-    super();
+    super(`${errorCode} (${statusCode})`);
 
     this.name = 'apiError';
   }

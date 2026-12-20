@@ -40,7 +40,10 @@ class AvailabilitySync {
   private jellyfinSeasonsCache: Record<string, JellyfinLibraryItem[]>;
   private jellyfinEpisodeExistsCache: Record<string, boolean>;
 
-  private sonarrSeasonsCache: Record<string, SonarrSeason[]>;
+  private sonarrSeasonsCache: Record<
+    string,
+    { tvdbId: number; seasons: SonarrSeason[] }
+  >;
   private radarrServers: RadarrSettings[];
   private sonarrServers: SonarrSettings[];
   private enable4kMovie: boolean;
@@ -747,7 +750,7 @@ class AvailabilitySync {
           }
         }
       } catch (ex) {
-        if (!ex.message.includes('404')) {
+        if (!this.isServarrNotFound(ex)) {
           existsInRadarr = true;
           logger.debug(
             `Failure retrieving the ${is4k ? '4K' : 'non-4K'} movie [TMDB ID ${
@@ -765,6 +768,14 @@ class AvailabilitySync {
     }
 
     return existsInRadarr;
+  }
+
+  // a connection error can mention 404 in its address, so only the wrapped response status counts
+  private isServarrNotFound(ex: unknown): boolean {
+    return (
+      (ex as { cause?: { response?: { status?: number } } })?.cause?.response
+        ?.status === 404
+    );
   }
 
   private async mediaExistsInSonarr(
@@ -803,15 +814,17 @@ class AvailabilitySync {
           const externalServiceId = is4k
             ? media.externalServiceId4k
             : media.externalServiceId;
-          this.sonarrSeasonsCache[`${server.id}-${externalServiceId}`] =
-            sonarr.seasons;
+          this.sonarrSeasonsCache[`${server.id}-${externalServiceId}`] = {
+            tvdbId: sonarr.tvdbId,
+            seasons: sonarr.seasons,
+          };
 
           if (sonarr.statistics.episodeFileCount > 0) {
             existsInSonarr = true;
           }
         }
       } catch (ex) {
-        if (!ex.message.includes('404')) {
+        if (!this.isServarrNotFound(ex)) {
           existsInSonarr = true;
           preventSeasonSearch = true;
           logger.debug(
@@ -869,18 +882,28 @@ class AvailabilitySync {
     for (const server of this.sonarrServers.filter(
       (server) => server.is4k === is4k
     )) {
-      let sonarrSeasons: SonarrSeason[] | undefined;
+      let sonarrSeries: { tvdbId: number; seasons: SonarrSeason[] } | undefined;
 
       if (media.externalServiceId && !is4k) {
-        sonarrSeasons =
+        sonarrSeries =
           this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId}`];
       }
 
       if (media.externalServiceId4k && is4k) {
-        sonarrSeasons =
+        sonarrSeries =
           this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId4k}`];
       }
 
+      // another title can cache a different show under the same server and series ID
+      if (
+        sonarrSeries &&
+        media.tvdbId != null &&
+        sonarrSeries.tvdbId !== media.tvdbId
+      ) {
+        continue;
+      }
+
+      const sonarrSeasons = sonarrSeries?.seasons;
       const seasonIsAvailable = sonarrSeasons?.find(
         ({ seasonNumber, statistics }) =>
           season.seasonNumber === seasonNumber &&
@@ -1262,19 +1285,17 @@ class AvailabilitySync {
         existsInJellyfin = true;
       }
     } catch (ex) {
-      if (!ex.message.includes('404') && !ex.message.includes('500')) {
-        existsInJellyfin = true;
-        preventSeasonSearch = true;
-        logger.debug(
-          `Failure retrieving the ${is4k ? '4K' : 'non-4K'} ${
-            media.mediaType === 'tv' ? 'show' : 'movie'
-          } [TMDB ID ${media.tmdbId}] from Jellyfin.`,
-          {
-            errorMessage: ex.message,
-            label: 'AvailabilitySync',
-          }
-        );
-      }
+      existsInJellyfin = true;
+      preventSeasonSearch = true;
+      logger.debug(
+        `Failure retrieving the ${is4k ? '4K' : 'non-4K'} ${
+          media.mediaType === 'tv' ? 'show' : 'movie'
+        } [TMDB ID ${media.tmdbId}] from Jellyfin.`,
+        {
+          errorMessage: ex.message,
+          label: 'AvailabilitySync',
+        }
+      );
     }
 
     // Here we check each season in jellyfin for availability
