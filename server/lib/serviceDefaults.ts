@@ -9,7 +9,7 @@ import type {
   DVRSettings,
   RadarrSettings,
   SonarrSettings,
-} from '@server/lib/settings';
+} from '@server/interfaces/settings';
 import { getSettings } from '@server/lib/settings';
 import { xor } from 'lodash';
 
