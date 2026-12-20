@@ -13,6 +13,7 @@ import type { TmdbTvDetails } from '@server/api/themoviedb/interfaces';
 import Tvdb from '@server/api/tvdb';
 import type { TvdbOfficialSeason } from '@server/api/tvdb/interfaces';
 import {
+  MediaRequestFailureReason,
   MediaRequestStatus,
   MediaStatus,
   MediaType,
@@ -28,6 +29,8 @@ import { Permission } from '@server/lib/permissions';
 import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { setupTestDb } from '@server/test/db';
+import type { AxiosResponse } from 'axios';
+import { AxiosError } from 'axios';
 import { In, Repository } from 'typeorm';
 
 type RepositoryMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
@@ -36,11 +39,17 @@ const repositorySave = Repository.prototype.save as unknown as RepositoryMethod;
 const repositoryUpdate = Repository.prototype
   .update as unknown as RepositoryMethod;
 
-let tvShow: TmdbTvDetails;
+let tvShow: TmdbTvDetails | Error;
 
 Object.defineProperty(TheMovieDb.prototype, 'getTvShow', {
   get() {
-    return async () => tvShow;
+    return async () => {
+      if (tvShow instanceof Error) {
+        throw tvShow;
+      }
+
+      return tvShow;
+    };
   },
   set() {},
   configurable: true,
@@ -114,6 +123,7 @@ function stubProviders({
   resolveTvdbId = null,
   officialSeasons = [],
   sonarrSeries = null,
+  addSeriesError,
 }: {
   resolveTvdbId?: number | null | (() => Promise<number | null>);
   officialSeasons?:
@@ -122,6 +132,7 @@ function stubProviders({
     | Error
     | ((tvdbId: number) => TvdbOfficialSeason[]);
   sonarrSeries?: Partial<SonarrSeries> | null;
+  addSeriesError?: Error;
 }) {
   mock.method(
     Tvdb,
@@ -152,6 +163,10 @@ function stubProviders({
     dispatchSettled = new Promise((resolve) => {
       settleDispatch = () => resolve();
     });
+
+    if (addSeriesError) {
+      throw addSeriesError;
+    }
 
     return { id: 1, titleSlug: 'test-show' } as unknown as SonarrSeries;
   }).mock;
@@ -629,9 +644,11 @@ describe('MediaRequestSubscriber sendToSonarr, TVDB ID resolution', () => {
     const { entity, media } = await seedApprovedRequest(90004, [1]);
     await run(entity);
 
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
     assert.strictEqual(
-      (await storedRequest(entity.id)).status,
-      MediaRequestStatus.FAILED
+      stored.failureReason,
+      MediaRequestFailureReason.TVDB_ID_UNRESOLVED
     );
     assert.strictEqual(addSeries.callCount(), 0);
     assert.strictEqual(sendNotification.callCount(), 1);
@@ -693,9 +710,11 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const { entity, media } = await seedApprovedRequest(90011, [8]);
     await run(entity);
 
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
     assert.strictEqual(
-      (await storedRequest(entity.id)).status,
-      MediaRequestStatus.FAILED
+      stored.failureReason,
+      MediaRequestFailureReason.SEASON_NUMBERING_MISMATCH
     );
     assert.strictEqual(addSeries.callCount(), 0);
     assert.strictEqual(
@@ -857,9 +876,11 @@ describe('MediaRequestSubscriber sendToSonarr, season guard', () => {
     const { entity } = await seedApprovedRequest(90016, [1]);
     await run(entity);
 
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
     assert.strictEqual(
-      (await storedRequest(entity.id)).status,
-      MediaRequestStatus.FAILED
+      stored.failureReason,
+      MediaRequestFailureReason.SEASON_NUMBERING_UNVERIFIED
     );
     assert.strictEqual(addSeries.callCount(), 0);
     assert.strictEqual(
@@ -948,5 +969,105 @@ describe('MediaRequestSubscriber updateParentStatus, blocklisted title', () => {
       (await storedMedia(media.id)).status,
       MediaStatus.BLOCKLISTED
     );
+  });
+});
+
+describe('MediaRequestSubscriber sendToSonarr, dispatch failure', () => {
+  it('records an unreachable Sonarr when the connection is refused', async () => {
+    tvShow = fakeShow(90020, [{ season_number: 1, air_date: '2020-01-05' }], 1);
+    stubProviders({
+      addSeriesError: new Error('Failed to add series', {
+        cause: new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'),
+      }),
+    });
+
+    const { entity } = await seedApprovedRequest(90020, [1]);
+    await run(entity);
+
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
+    assert.strictEqual(
+      stored.failureReason,
+      MediaRequestFailureReason.SERVICE_UNREACHABLE
+    );
+  });
+
+  it('records a dispatch failure when TMDB is unreachable', async () => {
+    tvShow = new Error('[TMDB] Failed to fetch TV show details', {
+      cause: new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'),
+    });
+    stubProviders({});
+
+    const { entity } = await seedApprovedRequest(90061, [1]);
+    await run(entity);
+
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
+    assert.strictEqual(
+      stored.failureReason,
+      MediaRequestFailureReason.DISPATCH_FAILED
+    );
+  });
+
+  it('records a dispatch failure when Sonarr answers with an error', async () => {
+    tvShow = fakeShow(90021, [{ season_number: 1, air_date: '2020-01-05' }], 2);
+    stubProviders({
+      addSeriesError: new Error('Failed to add series', {
+        cause: new AxiosError(
+          'Request failed with status code 400',
+          'ERR_BAD_REQUEST',
+          undefined,
+          undefined,
+          { status: 400 } as AxiosResponse
+        ),
+      }),
+    });
+
+    const { entity } = await seedApprovedRequest(90021, [1]);
+    await run(entity);
+
+    const stored = await storedRequest(entity.id);
+    assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
+    assert.strictEqual(
+      stored.failureReason,
+      MediaRequestFailureReason.DISPATCH_FAILED
+    );
+  });
+
+  it('records a dispatch failure when Sonarr rejects the tag lookup', async () => {
+    tvShow = fakeShow(90025, [{ season_number: 1, air_date: '2020-01-05' }], 3);
+    stubProviders({});
+    getSettings().sonarr[0].tagRequests = true;
+    Object.defineProperty(SonarrAPI.prototype, 'getTags', {
+      get() {
+        return async () => {
+          throw new Error('[Sonarr] Failed to retrieve tags', {
+            cause: new AxiosError(
+              'Request failed with status code 401',
+              'ERR_BAD_REQUEST',
+              undefined,
+              undefined,
+              { status: 401 } as AxiosResponse
+            ),
+          });
+        };
+      },
+      set() {},
+      configurable: true,
+    });
+
+    try {
+      const { entity } = await seedApprovedRequest(90025, [1]);
+      await run(entity);
+
+      const stored = await storedRequest(entity.id);
+      assert.strictEqual(stored.status, MediaRequestStatus.FAILED);
+      assert.strictEqual(
+        stored.failureReason,
+        MediaRequestFailureReason.DISPATCH_FAILED
+      );
+    } finally {
+      delete (SonarrAPI.prototype as { getTags?: unknown }).getTags;
+    }
   });
 });
