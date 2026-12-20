@@ -1,6 +1,9 @@
 import logger from '@server/logger';
+import AsyncLock from '@server/utils/asyncLock';
 import type { AxiosResponse } from 'axios';
 import ServarrBase from './base';
+
+const seriesLock = new AsyncLock();
 
 export interface SonarrSeason {
   seasonNumber: number;
@@ -221,146 +224,157 @@ class SonarrAPI extends ServarrBase<{
 
   public async addSeries(options: AddSeriesOptions): Promise<SonarrSeries> {
     try {
-      const series = await this.getSeriesByTvdbId(options.tvdbid);
+      const seriesKey = `${this.axios.defaults.baseURL}:${options.tvdbid}`;
 
-      const missingSeasons = options.seasons.filter(
-        (seasonNumber) =>
-          !series.seasons.some((season) => season.seasonNumber === seasonNumber)
-      );
+      return await seriesLock.dispatch(seriesKey, async () => {
+        const series = await this.getSeriesByTvdbId(options.tvdbid);
 
-      // With none of the seasons to apply, an update would only search unrelated ones
-      if (
-        missingSeasons.length > 0 &&
-        missingSeasons.length === options.seasons.length
-      ) {
-        throw new SonarrMissingSeasonsError(missingSeasons, series.title);
-      }
-
-      // If the series already exists, we will simply just update it
-      if (series.id) {
-        series.monitored = options.monitored ?? series.monitored;
-        series.tags = options.tags
-          ? Array.from(new Set([...series.tags, ...options.tags]))
-          : series.tags;
-        series.seasons = this.buildSeasonList(options.seasons, series.seasons);
-
-        const newSeriesResponse = await this.axios.put<SonarrSeries>(
-          '/series',
-          series
+        const missingSeasons = options.seasons.filter(
+          (seasonNumber) =>
+            !series.seasons.some(
+              (season) => season.seasonNumber === seasonNumber
+            )
         );
 
-        if (newSeriesResponse.data.id) {
-          logger.info('Updated existing series in Sonarr.', {
-            label: 'Sonarr',
-            seriesId: newSeriesResponse.data.id,
-            seriesTitle: newSeriesResponse.data.title,
-          });
-          logger.debug('Sonarr update details', {
-            label: 'Sonarr',
-            series: newSeriesResponse.data,
-          });
+        // With none of the seasons to apply, an update would only search unrelated ones
+        if (
+          missingSeasons.length > 0 &&
+          missingSeasons.length === options.seasons.length
+        ) {
+          throw new SonarrMissingSeasonsError(missingSeasons, series.title);
+        }
 
-          try {
-            const episodes = await this.getEpisodes(newSeriesResponse.data.id);
-            const episodeIdsToMonitor = episodes
-              .filter(
-                (ep) =>
-                  options.seasons.includes(ep.seasonNumber) && !ep.monitored
-              )
-              .map((ep) => ep.id);
+        // If the series already exists, we will simply just update it
+        if (series.id) {
+          series.monitored = options.monitored ?? series.monitored;
+          series.tags = options.tags
+            ? Array.from(new Set([...series.tags, ...options.tags]))
+            : series.tags;
+          series.seasons = this.buildSeasonList(
+            options.seasons,
+            series.seasons
+          );
 
-            if (episodeIdsToMonitor.length > 0) {
-              logger.debug(
-                'Re-monitoring unmonitored episodes for requested seasons.',
-                {
-                  label: 'Sonarr',
-                  seriesId: newSeriesResponse.data.id,
-                  episodeCount: episodeIdsToMonitor.length,
-                }
-              );
-              await this.monitorEpisodes(episodeIdsToMonitor);
-            }
-          } catch (e) {
-            logger.warn('Failed to re-monitor episodes', {
+          const newSeriesResponse = await this.axios.put<SonarrSeries>(
+            '/series',
+            series
+          );
+
+          if (newSeriesResponse.data.id) {
+            logger.info('Updated existing series in Sonarr.', {
               label: 'Sonarr',
-              errorMessage: e.message,
               seriesId: newSeriesResponse.data.id,
+              seriesTitle: newSeriesResponse.data.title,
             });
-          }
+            logger.debug('Sonarr update details', {
+              label: 'Sonarr',
+              series: newSeriesResponse.data,
+            });
 
-          if (options.searchNow) {
-            this.searchSeries(newSeriesResponse.data.id);
-          }
+            try {
+              const episodes = await this.getEpisodes(
+                newSeriesResponse.data.id
+              );
+              const episodeIdsToMonitor = episodes
+                .filter(
+                  (ep) =>
+                    options.seasons.includes(ep.seasonNumber) && !ep.monitored
+                )
+                .map((ep) => ep.id);
 
-          if (missingSeasons.length > 0) {
-            throw new SonarrMissingSeasonsError(
-              missingSeasons,
-              series.title,
-              newSeriesResponse.data
-            );
-          }
+              if (episodeIdsToMonitor.length > 0) {
+                logger.debug(
+                  'Re-monitoring unmonitored episodes for requested seasons.',
+                  {
+                    label: 'Sonarr',
+                    seriesId: newSeriesResponse.data.id,
+                    episodeCount: episodeIdsToMonitor.length,
+                  }
+                );
+                await this.monitorEpisodes(episodeIdsToMonitor);
+              }
+            } catch (e) {
+              logger.warn('Failed to re-monitor episodes', {
+                label: 'Sonarr',
+                errorMessage: e.message,
+                seriesId: newSeriesResponse.data.id,
+              });
+            }
 
-          return newSeriesResponse.data;
+            if (options.searchNow) {
+              this.searchSeries(newSeriesResponse.data.id);
+            }
+
+            if (missingSeasons.length > 0) {
+              throw new SonarrMissingSeasonsError(
+                missingSeasons,
+                series.title,
+                newSeriesResponse.data
+              );
+            }
+
+            return newSeriesResponse.data;
+          } else {
+            logger.error('Failed to update series in Sonarr', {
+              label: 'Sonarr',
+              options,
+            });
+            throw new Error('Failed to update series in Sonarr');
+          }
+        }
+
+        const createdSeriesResponse = await this.axios.post<SonarrSeries>(
+          '/series',
+          {
+            tvdbId: options.tvdbid,
+            title: options.title,
+            qualityProfileId: options.profileId,
+            languageProfileId: options.languageProfileId,
+            seasons: this.buildSeasonList(
+              options.seasons,
+              series.seasons.map((season) => ({
+                seasonNumber: season.seasonNumber,
+                // We force all seasons to false if its the first request
+                monitored: false,
+              }))
+            ),
+            tags: options.tags,
+            seasonFolder: options.seasonFolder,
+            monitored: options.monitored,
+            monitorNewItems: options.monitorNewItems,
+            rootFolderPath: options.rootFolderPath,
+            seriesType: options.seriesType,
+            addOptions: {
+              ignoreEpisodesWithFiles: true,
+              searchForMissingEpisodes: options.searchNow,
+            },
+          } as Partial<SonarrSeries>
+        );
+
+        if (createdSeriesResponse.data.id) {
+          logger.info('Sonarr accepted request', { label: 'Sonarr' });
+          logger.debug('Sonarr add details', {
+            label: 'Sonarr',
+            series: createdSeriesResponse.data,
+          });
         } else {
-          logger.error('Failed to update series in Sonarr', {
+          logger.error('Failed to add series to Sonarr', {
             label: 'Sonarr',
             options,
           });
-          throw new Error('Failed to update series in Sonarr');
+          throw new Error('Failed to add series to Sonarr');
         }
-      }
 
-      const createdSeriesResponse = await this.axios.post<SonarrSeries>(
-        '/series',
-        {
-          tvdbId: options.tvdbid,
-          title: options.title,
-          qualityProfileId: options.profileId,
-          languageProfileId: options.languageProfileId,
-          seasons: this.buildSeasonList(
-            options.seasons,
-            series.seasons.map((season) => ({
-              seasonNumber: season.seasonNumber,
-              // We force all seasons to false if its the first request
-              monitored: false,
-            }))
-          ),
-          tags: options.tags,
-          seasonFolder: options.seasonFolder,
-          monitored: options.monitored,
-          monitorNewItems: options.monitorNewItems,
-          rootFolderPath: options.rootFolderPath,
-          seriesType: options.seriesType,
-          addOptions: {
-            ignoreEpisodesWithFiles: true,
-            searchForMissingEpisodes: options.searchNow,
-          },
-        } as Partial<SonarrSeries>
-      );
+        if (missingSeasons.length > 0) {
+          throw new SonarrMissingSeasonsError(
+            missingSeasons,
+            series.title,
+            createdSeriesResponse.data
+          );
+        }
 
-      if (createdSeriesResponse.data.id) {
-        logger.info('Sonarr accepted request', { label: 'Sonarr' });
-        logger.debug('Sonarr add details', {
-          label: 'Sonarr',
-          series: createdSeriesResponse.data,
-        });
-      } else {
-        logger.error('Failed to add series to Sonarr', {
-          label: 'Sonarr',
-          options,
-        });
-        throw new Error('Failed to add series to Sonarr');
-      }
-
-      if (missingSeasons.length > 0) {
-        throw new SonarrMissingSeasonsError(
-          missingSeasons,
-          series.title,
-          createdSeriesResponse.data
-        );
-      }
-
-      return createdSeriesResponse.data;
+        return createdSeriesResponse.data;
+      });
     } catch (e) {
       logger.error('Something went wrong while adding a series to Sonarr.', {
         label: 'Sonarr API',
