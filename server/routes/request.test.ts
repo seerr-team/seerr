@@ -955,11 +955,14 @@ describe('PUT /request/:requestId (season availability)', () => {
       metadataSettings.tv = MetadataProviderType.TMDB;
     });
     t.mock.method(Tvdb, 'getInstance', async () => ({
-      getTvShow: async () => ({
-        seasons: [
-          { season_number: 1, episode_count: 10 },
-          { season_number: 8, episode_count: 10 },
-        ],
+      getTvShowWithSeasonSource: async () => ({
+        show: {
+          seasons: [
+            { season_number: 1, episode_count: 10 },
+            { season_number: 8, episode_count: 10 },
+          ],
+        },
+        tvdbSeasons: true,
       }),
     }));
 
@@ -977,6 +980,29 @@ describe('PUT /request/:requestId (season availability)', () => {
     assert.deepStrictEqual(
       saved.seasons.map((s) => s.seasonNumber).sort((a, b) => a - b),
       [1, 8]
+    );
+  });
+
+  it('refuses to add a season once the season numbering has changed', async () => {
+    const requestRepo = getRepository(MediaRequest);
+    const requester = await seedUser('demo@seerr.dev');
+    const mediaRequest = await seedTvRequest(requester, [1]);
+    await requestRepo.update(mediaRequest.id, { tvdbNumbering: true });
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.put(`/request/${mediaRequest.id}`).send({
+      mediaType: MediaType.TV,
+      seasons: [1, 2],
+    });
+
+    assert.strictEqual(res.status, 400);
+
+    const saved = await requestRepo.findOneOrFail({
+      where: { id: mediaRequest.id },
+    });
+    assert.deepStrictEqual(
+      saved.seasons.map((s) => s.seasonNumber),
+      [1]
     );
   });
 
@@ -3113,7 +3139,14 @@ describe('POST /request (tv), TVDB ID backfill', () => {
     );
   }
 
-  it('stores a manually supplied TVDB ID on already-tracked media', async () => {
+  function tmdbHasTvdbId(tvdbId: number) {
+    getTvShowImpl = async ({ tvId }) => ({
+      ...fakeTmdbShow(tvId),
+      external_ids: { tvdb_id: tvdbId },
+    });
+  }
+
+  it('records a picked TVDB ID on the request instead of tracked media', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
 
@@ -3132,12 +3165,64 @@ describe('POST /request (tv), TVDB ID backfill', () => {
     const updated = await getRepository(Media).findOneOrFail({
       where: { id: media.id },
     });
-    assert.strictEqual(updated.tvdbId, 184871);
+    assert.strictEqual(updated.tvdbId, null);
+
+    const request = await getRepository(MediaRequest).findOneOrFail({
+      where: { id: res.body.id },
+    });
+    assert.strictEqual(request.overrideTvdbId, 184871);
+  });
+
+  it('records a picked TVDB ID on the request instead of new media', async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88015,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 201);
+
+    const created = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: 88015 },
+    });
+    assert.strictEqual(created.tvdbId, null);
+
+    const request = await getRepository(MediaRequest).findOneOrFail({
+      where: { id: res.body.id },
+    });
+    assert.strictEqual(request.overrideTvdbId, 184871);
+  });
+
+  it("keeps TMDB's TVDB ID over a different one sent with the request", async () => {
+    getSettings().radarr = [];
+    getSettings().sonarr = [];
+    tmdbHasTvdbId(454109);
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88016,
+      seasons: [1],
+      tvdbId: 184871,
+    });
+
+    assert.strictEqual(res.status, 201);
+
+    const created = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: 88016 },
+    });
+    assert.strictEqual(created.tvdbId, 454109);
   });
 
   it('creates untracked media without the TVDB ID when another row owns it', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
+    tmdbHasTvdbId(184871);
 
     await seedUntrackedShow(87012, 184871);
 
@@ -3146,7 +3231,6 @@ describe('POST /request (tv), TVDB ID backfill', () => {
       mediaType: MediaType.TV,
       mediaId: 34549,
       seasons: [1],
-      tvdbId: 184871,
     });
 
     assert.strictEqual(res.status, 201);
@@ -3160,6 +3244,7 @@ describe('POST /request (tv), TVDB ID backfill', () => {
   it('skips the backfill when another media row already owns the TVDB ID', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
+    tmdbHasTvdbId(184871);
 
     await seedUntrackedShow(88011, 184871);
     const media = await seedUntrackedShow(88012);
@@ -3169,7 +3254,6 @@ describe('POST /request (tv), TVDB ID backfill', () => {
       mediaType: MediaType.TV,
       mediaId: 88012,
       seasons: [1],
-      tvdbId: 184871,
     });
 
     assert.strictEqual(res.status, 201);
@@ -3183,6 +3267,7 @@ describe('POST /request (tv), TVDB ID backfill', () => {
   it('does not store the TVDB ID from a request with no seasons left to request', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
+    tmdbHasTvdbId(184871);
 
     const media = await getRepository(Media).save(
       new Media({
@@ -3205,7 +3290,6 @@ describe('POST /request (tv), TVDB ID backfill', () => {
       mediaType: MediaType.TV,
       mediaId: 88014,
       seasons: [1],
-      tvdbId: 184871,
     });
 
     assert.strictEqual(res.status, 202);

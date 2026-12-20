@@ -222,7 +222,7 @@ export class MediaRequest {
     });
 
     if (!media) {
-      let tvdbId = requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
+      let tvdbId = tmdbMedia.external_ids.tvdb_id;
 
       if (tvdbId) {
         const conflict = await mediaRepository.findOne({ where: { tvdbId } });
@@ -453,7 +453,8 @@ export class MediaRequest {
       const tmdbMediaShow = tmdbMedia as Awaited<
         ReturnType<typeof tmdb.getTvShow>
       >;
-      const providerSeasons = await getProviderSeasons(tmdbMediaShow);
+      const { seasons: providerSeasons, tvdbNumbering } =
+        await getProviderSeasons(tmdbMediaShow);
       let requestedSeasons =
         requestBody.seasons === 'all'
           ? providerSeasons
@@ -524,8 +525,7 @@ export class MediaRequest {
 
       // only a request that passed validation may give an existing title its TVDB ID
       if (media.id) {
-        const resolvedTvdbId =
-          media.tvdbId ?? requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
+        const resolvedTvdbId = media.tvdbId ?? tmdbMedia.external_ids.tvdb_id;
 
         if (resolvedTvdbId && resolvedTvdbId !== media.tvdbId) {
           const conflict = await mediaRepository.findOne({
@@ -629,6 +629,11 @@ export class MediaRequest {
         ),
         isAutoRequest: options.isAutoRequest ?? false,
         ignoreQuota,
+        overrideTvdbId:
+          tmdbMedia.external_ids.tvdb_id || media.tvdbId
+            ? undefined
+            : requestBody.tvdbId,
+        tvdbNumbering,
       });
 
       await requestRepository.save(request);
@@ -749,6 +754,13 @@ export class MediaRequest {
 
   @Column({ default: false })
   public ignoreQuota: boolean;
+
+  // cannot live on Media, whose tvdbId is unique and may be held by a sibling
+  @Column({ type: 'integer', nullable: true })
+  public overrideTvdbId?: number | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  public tvdbNumbering?: boolean | null;
 
   constructor(init?: Partial<MediaRequest>) {
     Object.assign(this, init);

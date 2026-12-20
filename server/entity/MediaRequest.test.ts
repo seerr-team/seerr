@@ -83,7 +83,11 @@ async function createRequester(
   return getRepository(User).save(new User({ email, permissions, avatar: '' }));
 }
 
-function useTvdbFor(t: TestContext, mediaType: 'tv' | 'anime') {
+function useTvdbFor(
+  t: TestContext,
+  mediaType: 'tv' | 'anime',
+  tvdbSeasons = true
+) {
   const { metadataSettings } = getSettings();
   const prior = metadataSettings[mediaType];
   metadataSettings[mediaType] = MetadataProviderType.TVDB;
@@ -92,11 +96,15 @@ function useTvdbFor(t: TestContext, mediaType: 'tv' | 'anime') {
   });
 
   t.mock.method(Tvdb, 'getInstance', async () => ({
-    getTvShow: async () => ({
-      seasons: [
-        { season_number: 1, episode_count: 10 },
-        { season_number: TVDB_ONLY_SEASON, episode_count: 10 },
-      ],
+    getTvShowWithSeasonSource: async () => ({
+      show: {
+        external_ids: { tvdb_id: 184871 },
+        seasons: [
+          { season_number: 1, episode_count: 10 },
+          { season_number: TVDB_ONLY_SEASON, episode_count: 10 },
+        ],
+      },
+      tvdbSeasons,
     }),
   }));
 }
@@ -255,7 +263,7 @@ describe('MediaRequest.request', () => {
     const requester = await seedRequester(5);
     useTvdbFor(t, 'tv');
 
-    await MediaRequest.request(
+    const request = await MediaRequest.request(
       {
         mediaId: 77779,
         mediaType: MediaType.TV,
@@ -270,6 +278,30 @@ describe('MediaRequest.request', () => {
       saved.map((season) => season.seasonNumber),
       [TVDB_ONLY_SEASON]
     );
+    const stored = await getRepository(MediaRequest).findOneByOrFail({
+      id: request.id,
+    });
+    assert.strictEqual(stored.tvdbNumbering, true);
+  });
+
+  it("records TMDB numbering when TheTVDB falls back to TMDB's seasons", async (t) => {
+    const requester = await seedRequester(5);
+    useTvdbFor(t, 'tv', false);
+
+    const request = await MediaRequest.request(
+      {
+        mediaId: 77780,
+        mediaType: MediaType.TV,
+        seasons: [1],
+        is4k: false,
+      },
+      requester
+    );
+
+    const stored = await getRepository(MediaRequest).findOneByOrFail({
+      id: request.id,
+    });
+    assert.strictEqual(stored.tvdbNumbering, false);
   });
 
   it("uses the anime provider's seasons for an 'all' request", async (t) => {

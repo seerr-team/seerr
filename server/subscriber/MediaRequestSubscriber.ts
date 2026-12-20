@@ -583,54 +583,36 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     }
   }
 
-  // season numbers can only be trusted when they came from the series being sent
-  private async usesSeriesNumbering(
-    series: TmdbTvDetails,
-    isAnime: boolean,
-    tvdbId: number
-  ): Promise<boolean> {
-    if (tvdbId === series.external_ids.tvdb_id) {
-      return true;
-    }
-
-    if (
-      getSettings().metadataSettings[isAnime ? 'anime' : 'tv'] !==
-      MetadataProviderType.TVDB
-    ) {
-      return false;
-    }
-
-    try {
-      const tvdb = await Tvdb.getInstance();
-
-      return (await tvdb.resolveTvdbId(series.id)) === tvdbId;
-    } catch {
-      return false;
-    }
-  }
-
   private async checkSeasonNumbering(
     entity: MediaRequest,
     manager: EntityManager,
     media: Media,
     series: TmdbTvDetails,
-    isAnime: boolean,
+    listedTvdbId: number | null,
     tvdbId: number
   ): Promise<boolean> {
     const regularSeasons = entity.seasons
       .map((season) => season.seasonNumber)
       .filter((seasonNumber) => seasonNumber > 0);
 
+    // season numbers can only be trusted when they came from the series being sent
     if (
       regularSeasons.length === 0 ||
-      (await this.usesSeriesNumbering(series, isAnime, tvdbId))
+      tvdbId === series.external_ids.tvdb_id ||
+      tvdbId === listedTvdbId
     ) {
       return true;
     }
 
     const tvdbSeasons = await this.getOfficialTvdbSeasons(tvdbId);
+    const listedSeasons = listedTvdbId
+      ? await this.getOfficialTvdbSeasons(listedTvdbId)
+      : series.seasons.map((season) => ({
+          seasonNumber: season.season_number,
+          firstAired: season.air_date,
+        }));
 
-    if (!tvdbSeasons) {
+    if (!tvdbSeasons || !listedSeasons) {
       const requestRepository = manager.getRepository(MediaRequest);
       entity.status = MediaRequestStatus.FAILED;
       await requestRepository.save(entity);
@@ -650,9 +632,9 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     }
 
     const unmatchedSeasons = regularSeasons.filter((seasonNumber) => {
-      const airDate = series.seasons.find(
-        (season) => season.season_number === seasonNumber
-      )?.air_date;
+      const airDate = listedSeasons.find(
+        (season) => season.seasonNumber === seasonNumber
+      )?.firstAired;
       const firstAired = tvdbSeasons.find(
         (season) => season.seasonNumber === seasonNumber
       )?.firstAired;
@@ -810,6 +792,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           // TheTVDB being unavailable must not skip the Sonarr fallback
           const tvdb = await Tvdb.getInstance().catch(() => null);
           foundTvdbId =
+            entity.overrideTvdbId ??
             (await tvdb?.resolveTvdbId(media.tmdbId)) ??
             (await sonarr.getSeriesByTmdbId(media.tmdbId))?.tvdbId;
           tvdbId = foundTvdbId;
@@ -839,6 +822,17 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         }
 
         const isAnime = isAnimeMedia(series);
+        const tvdbNumbering =
+          entity.tvdbNumbering ??
+          getSettings().metadataSettings[isAnime ? 'anime' : 'tv'] ===
+            MetadataProviderType.TVDB;
+        // TheTVDB lists seasons under TMDB's TVDB ID, else its own match, and serves TMDB's with neither
+        const listedTvdbId = tvdbNumbering
+          ? (series.external_ids.tvdb_id ??
+            (await Tvdb.getInstance()
+              .then((tvdb) => tvdb.resolveTvdbId(series.id))
+              .catch(() => null)))
+          : null;
 
         if (
           !(await this.checkSeasonNumbering(
@@ -846,7 +840,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
             manager,
             media,
             series,
-            isAnime,
+            listedTvdbId,
             tvdbId
           ))
         ) {
@@ -868,7 +862,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
                 manager,
                 media,
                 series,
-                isAnime,
+                listedTvdbId,
                 storedTvdbId
               ))
             ) {
