@@ -2,6 +2,7 @@ import { MediaServerType } from '@server/constants/server';
 import { Permission } from '@server/lib/permissions';
 import { runMigrations } from '@server/lib/settings/migrator';
 import type { AvailableLocale } from '@server/types/languages';
+import { writeFileAtomic } from '@server/utils/writeFileAtomic';
 import { randomBytes, randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import { mergeWith } from 'lodash';
@@ -831,8 +832,17 @@ class Settings {
     let data;
     try {
       data = await fs.readFile(SETTINGS_PATH, 'utf-8');
-    } catch {
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        throw e;
+      }
       await this.save();
+    }
+
+    if (data === '') {
+      throw new Error(
+        `${SETTINGS_PATH} is empty and Seerr won't overwrite it. Restore it from a backup (settings.old.json may hold an older copy) or delete it to run setup again.`
+      );
     }
 
     let change = false;
@@ -881,11 +891,9 @@ class Settings {
   }
 
   public async save(): Promise<void> {
-    const savePromise = this.saveLock.then(async () => {
-      const tmp = SETTINGS_PATH + '.tmp';
-      await fs.writeFile(tmp, JSON.stringify(this.data, undefined, ' '));
-      await fs.rename(tmp, SETTINGS_PATH);
-    });
+    const savePromise = this.saveLock.then(() =>
+      writeFileAtomic(SETTINGS_PATH, JSON.stringify(this.data, undefined, ' '))
+    );
 
     this.saveLock = savePromise.catch(() => {
       // Keep the chain alive so future saves aren't blocked by past failures
