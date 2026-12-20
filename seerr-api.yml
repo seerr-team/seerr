@@ -2232,6 +2232,168 @@ paths:
                   appDataPermissions:
                     type: boolean
                     example: true
+  /settings/ombi/export.sql:
+    get:
+      tags: [settings]
+      summary: Download the Ombi history export query
+      description: Administrators only. Run the supplied query against a separate Ombi snapshot.
+      responses:
+        '200':
+          description: SQL file for SQLite, MySQL and MariaDB
+          content:
+            application/sql:
+              schema: { type: string, format: binary }
+        '401':
+          description: Authentication required
+        '403':
+          description: Administrator access required
+  /settings/ombi:
+    post:
+      tags: [settings]
+      summary: Test Ombi access, preview history or apply a reviewed import
+      description: |
+        Administrators only. Supply either an Ombi base URL and X-Ombi-Api-Key
+        header, or JSON Lines as a string, never SQL or a file path.
+        Each direct preview and apply reads the full history again.
+        Omit review for a read-only preview. To apply, resend the same source and
+        mapping with the reviewed digest and confirmed set to true. Only eligible
+        requests are inserted. Re-preview after an uncertain result or conflict.
+      parameters:
+        - in: header
+          name: X-Ombi-Api-Key
+          description: Ombi administrator key for direct connections only. Never put it in the URL.
+          schema: { type: string, format: password }
+      requestBody:
+        required: true
+        content:
+          application/vnd.seerr.ombi+json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mapping]
+              oneOf:
+                - required: [source]
+                - required: [url]
+              properties:
+                url:
+                  type: string
+                  description: Ombi base address including any path prefix. Public hosts require HTTPS.
+                test:
+                  type: boolean
+                  enum: [true]
+                  description: Check admin access and report movie and show totals only.
+                source:
+                  type: string
+                  description: UTF-8 output of the export query, at most 4 MiB and 25,000 lines.
+                mapping:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    users:
+                      type: object
+                      description: Ombi user IDs to Seerr user IDs.
+                      additionalProperties: { type: integer, minimum: 1 }
+                    media:
+                      type: object
+                      description: Movie or TV child keys (movie:1 or tv:2) to verified TMDB IDs.
+                      additionalProperties: { type: integer, minimum: 1 }
+                review:
+                  type: object
+                  additionalProperties: false
+                  required: [digest, confirmed]
+                  properties:
+                    digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    confirmed: { type: boolean, enum: [true] }
+      responses:
+        '200':
+          description: Connection totals or import report. Each row without a skip reason is eligible.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shows:
+                    {
+                      type: integer,
+                      description: TV parents in a connection test,
+                    }
+                  mode: { type: string, enum: [dry-run, applied] }
+                  digest: { type: string }
+                  mappingFingerprint:
+                    {
+                      type: string,
+                      description: Binds saved mappings to this source and destination account list,
+                    }
+                  eligible: { type: integer }
+                  skipped: { type: integer }
+                  movies: { type: integer }
+                  tv: { type: integer }
+                  seasons: { type: integer }
+                  newMedia: { type: integer }
+                  owners:
+                    type: array
+                    description: Source IDs, names, provider numbers, candidate Seerr IDs and explicit targets.
+                    items: { type: object }
+                  users:
+                    type: array
+                    description: Seerr IDs, names and provider types.
+                    items: { type: object }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        type: { type: string, enum: [movie, tv] }
+                        title: { type: string, nullable: true }
+                        user: { type: string, nullable: true }
+                        target: { type: integer, nullable: true }
+                        tmdb: { type: integer, nullable: true }
+                        mediaId: { type: integer }
+                        originalTmdb: { type: integer, nullable: true }
+                        conflictingKey: { type: string }
+                        possibleDuplicateId: { type: integer }
+                        requestId:
+                          {
+                            type: integer,
+                            description: Inserted Seerr request ID after apply,
+                          }
+                        is4k: { type: boolean }
+                        date: { type: string }
+                        seasons: { type: array, items: { type: integer } }
+                        sourceStatus: { type: string }
+                        status: { type: integer, enum: [3, 5] }
+                        skip: { type: string }
+                  seasonDetails:
+                    type: array
+                    description: Season numbers and episode counts by TV child ID.
+                    items: { type: object }
+        '400':
+          description: Invalid payload or confirmation
+        '403':
+          description: Administrator access required or demo mode
+        '409':
+          description: Busy database, simultaneous import or changed plan
+        '413':
+          description: Upload exceeds a web limit
+        '415':
+          description: Unsupported content type
+        '422':
+          description: Invalid export or mapping
+        '500':
+          description: Database failure. Preview again before retrying.
+        '502':
+          description: Unsafe address, insufficient access, timeout, incomplete data or unreachable Ombi server.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reason:
+                    {
+                      type: string,
+                      enum: [address, access, timeout, incomplete, unreachable],
+                    }
   /settings/main:
     get:
       summary: Get main settings
