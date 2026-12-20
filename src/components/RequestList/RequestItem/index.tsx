@@ -3,6 +3,7 @@ import Badge from '@app/components/Common/Badge';
 import Button from '@app/components/Common/Button';
 import CachedImage from '@app/components/Common/CachedImage';
 import ConfirmButton from '@app/components/Common/ConfirmButton';
+import Tooltip from '@app/components/Common/Tooltip';
 import RequestModal from '@app/components/RequestModal';
 import StatusBadge from '@app/components/StatusBadge';
 import useDeepLinks from '@app/hooks/useDeepLinks';
@@ -15,8 +16,13 @@ import {
   refreshIntervalHelper,
 } from '@app/utils/refreshIntervalHelper';
 import {
+  canSearchAnotherListing,
+  formatFailureReason,
+} from '@app/utils/requestFailureHelpers';
+import {
   ArrowPathIcon,
   CheckIcon,
+  MagnifyingGlassIcon,
   PencilIcon,
   TrashIcon,
   XMarkIcon,
@@ -139,11 +145,19 @@ const RequestItemError = ({
                 </span>
                 {requestData.status === MediaRequestStatus.DECLINED ||
                 requestData.status === MediaRequestStatus.FAILED ? (
-                  <Badge badgeType="danger">
-                    {requestData.status === MediaRequestStatus.DECLINED
-                      ? intl.formatMessage(globalMessages.declined)
-                      : intl.formatMessage(globalMessages.failed)}
-                  </Badge>
+                  <Tooltip
+                    content={formatFailureReason(
+                      intl,
+                      requestData.type,
+                      requestData.failureReason
+                    )}
+                  >
+                    <Badge badgeType="danger">
+                      {requestData.status === MediaRequestStatus.DECLINED
+                        ? intl.formatMessage(globalMessages.declined)
+                        : intl.formatMessage(globalMessages.failed)}
+                    </Badge>
+                  </Tooltip>
                 ) : (
                   <StatusBadge
                     status={
@@ -443,7 +457,7 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
           setShowEditModal(false);
         }}
       />
-      <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-xl bg-gray-800 py-2 text-gray-400 shadow-md ring-1 ring-gray-700 xl:h-28 xl:flex-row">
+      <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-xl bg-gray-800 py-2 text-gray-400 shadow-md ring-1 ring-gray-700 xl:min-h-28 xl:flex-row">
         {title.backdropPath && (
           <div className="absolute inset-0 z-0 w-full bg-cover bg-center xl:w-2/3">
             <CachedImage
@@ -535,12 +549,20 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                   {intl.formatMessage(globalMessages.declined)}
                 </Badge>
               ) : requestData.status === MediaRequestStatus.FAILED ? (
-                <Badge
-                  badgeType="danger"
-                  href={`/${requestData.type}/${requestData.media.tmdbId}?manage=1`}
+                <Tooltip
+                  content={formatFailureReason(
+                    intl,
+                    requestData.type,
+                    requestData.failureReason
+                  )}
                 >
-                  {intl.formatMessage(globalMessages.failed)}
-                </Badge>
+                  <Badge
+                    badgeType="danger"
+                    href={`/${requestData.type}/${requestData.media.tmdbId}?manage=1`}
+                  >
+                    {intl.formatMessage(globalMessages.failed)}
+                  </Badge>
+                </Tooltip>
               ) : requestData.status === MediaRequestStatus.PENDING &&
                 requestData.media[requestData.is4k ? 'status4k' : 'status'] ===
                   MediaStatus.DELETED ? (
@@ -707,6 +729,22 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                   )}
                 </span>
               </Button>
+            )}
+          {requestData.status === MediaRequestStatus.FAILED &&
+            canSearchAnotherListing(requestData.failureReason) &&
+            title && (
+              <Link
+                href={`/search?query=${encodeURIComponent(
+                  isMovie(title) ? title.title : title.name
+                )}`}
+                passHref
+                legacyBehavior
+              >
+                <Button as="a" className="w-full" buttonType="default">
+                  <MagnifyingGlassIcon />
+                  <span>{intl.formatMessage(globalMessages.findlisting)}</span>
+                </Button>
+              </Link>
             )}
           {requestData.status !== MediaRequestStatus.PENDING &&
             hasPermission(Permission.MANAGE_REQUESTS) && (
