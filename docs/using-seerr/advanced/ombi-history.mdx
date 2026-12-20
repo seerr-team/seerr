@@ -1,0 +1,121 @@
+---
+title: Import Ombi Request History
+description: Preview and import movie and TV request history from the Ombi API or a private database export.
+---
+
+Seerr administrators can import movie and TV history from **Settings → Ombi Import**. Use an active Ombi server or a private JSON Lines export. Neither method requires a shell on the Seerr host. An offline command-line alternative is described below.
+
+## Import in Settings
+
+1. [Back up Seerr](/using-seerr/backups), create the destination accounts, and scan your libraries. Keep Ombi data stable during the import. Rehearse on a copy first.
+2. Choose **Ombi API**. Enter the URL as reached from Seerr, for example `http://ombi:3579` on a private Docker network or `https://media.example.org/ombi` behind a reverse proxy. Enter the administrator API key separately. Select **Test Connection**, check the movie and show totals, and select **Load History**.
+3. In **Accounts**, explicitly select a Seerr user for each requester. Check the original ID and provider, especially for similar names. Several Ombi users may map to the same Seerr user. Suggestions never assign ownership. Leave uncertain or missing accounts skipped.
+4. Choose **Preview Requests**. Search and filter the rows, including skipped and duplicate entries. Check the title, requester, date, and season details. To resolve a missing or conflicting identifier, select **Fix match**, check the ID against TMDB, confirm your choice and select **Refresh Preview**. Seerr keeps the original title visible and skips corrections that point at a different title in the same batch. It cannot verify the destination title automatically. A movie correction applies to both variants.
+5. Confirm the backup and mappings, then import. The result separates imported, skipped, and duplicate requests. Select **Download results** to keep a record of the Seerr request IDs. Check **Requests** sorted by date added. If a timeout disconnects the browser, preview again before retrying. To undo a committed import, restore the backup, accounting for any unrelated changes since it was made.
+
+Use **Save choices** to reuse account mappings and corrections on a repeat run. Select **Load saved choices** in Accounts and review the restored values. Only use trusted files from the same source, unchanged history and destination accounts. Keep choices and results private. They contain account IDs and viewing information. A possible duplicate warning means an existing history entry has the same requester, time, type, quality and seasons but a different TMDB ID. Review it before importing. The warning alone does not exclude the row.
+
+### Connection and privacy
+
+Use HTTPS for both Seerr and Ombi. Plain HTTP to Ombi is allowed only on trusted private IPv4 or IPv6 networks. The key travels in headers and is held in memory during the workflow. Avoid logging request headers or bodies on proxies. Select **Start Over** or leave the page to discard the current workflow. No connection is saved.
+
+Seerr makes direct GET requests, checks an administrator-only endpoint, reads users and totals, then pages through Ombi v1 movie and TV requests, including all TV children and their seasons. In Ombi 4.53.10 identity records omit provider IDs, so suggestions depend on the nested requester data. Ombi omits system accounts from its user list. Requests without a matching account are skipped. The API cannot recover deleted or hidden data, and paginated reads are not a database snapshot. Use a static export if the source is changing.
+
+Redirects, URL credentials, query strings, loopback and link-local addresses are blocked. Use a Docker service name or LAN address instead of localhost. The connector requires a trusted certificate for HTTPS. If the source is offline, permissions are insufficient, pages disagree, or fields are missing, use **Upload File**. Download the SQL there, run it against a private Ombi snapshot, and select the resulting `history.jsonl`. Never upload a database or SQL file.
+
+The web workflow allows up to 4 MiB of normalized history, 25,000 lines including the footer, 8,192 characters per line, 1,000 users, and 250 seasons per child. A direct read allows up to 10,000 movie and show records combined, 8 MiB per response, 64 MiB total, 10 seconds per request, and one minute overall. Use the offline CLI for larger histories. Proxies may impose smaller limits.
+
+### Ombi compatibility
+
+Direct imports were tested with Ombi 4.10.2, 4.16.12, 4.22.5, 4.35.11, 4.47.1 and 4.53.10 on SQLite, and with 4.53.10 on MySQL 8.4 and MariaDB 11.4. Both SQLite and PostgreSQL Seerr destinations were tested with synthetic requests.
+
+Use **Ombi API** for 4.10.2. That version has no 4K movie columns, so the downloadable SQL cannot run against its database. When all movies lack 4K fields, Seerr checks that `/api/v1/status/info` reports exactly `4.10.2` before treating them as standard requests. Mixed or partially missing 4K fields stop the import. A successful connection test verifies access and counts only.
+
+Review TV identifiers carefully after an Ombi upgrade. Ombi may need an external metadata lookup to convert older TVDB IDs. If a TMDB ID is missing, verify it in the preview and enter a correction. Never use a TVDB ID as a TMDB ID.
+
+### API clients
+
+See the settings operations in `/api-docs`. Download the query with `GET /api/v1/settings/ombi/export.sql`. Send `POST /api/v1/settings/ombi` with administrator authentication and `Content-Type: application/vnd.seerr.ombi+json`. Supply the separate `X-Ombi-Api-Key` header only in direct mode. Never include a key in the URL or JSON.
+
+- Test access with `{"url":"http://ombi:3579","mapping":{},"test":true}`.
+- Preview by omitting `test` and passing the user and media mappings described below. For uploads, replace `url` with `source` containing the JSON Lines text.
+- Apply by adding `"review":{"digest":"<preview digest>","confirmed":true}` to the preview body. In direct mode Seerr fetches the source again. It checks the plan inside a transaction for both modes. A changed plan or busy importer returns HTTP 409. Repeat the preview and review any differences.
+
+## Offline command-line import
+
+Run these commands as the database administrator. Direct database access bypasses application permissions. Keep Seerr stopped for this method.
+
+### Prepare a copy
+
+1. Finish Seerr setup, create or import the accounts you need, and run a library scan. Start Seerr once on the same version as the importer to finish database migrations.
+2. Stop Ombi and Seerr, including any other processes writing to their databases. [Back up Seerr](/using-seerr/backups) and rehearse on an isolated copy. For SQLite, include any WAL data in your snapshot.
+3. From the matching Seerr source checkout, run `pnpm install --frozen-lockfile` and `pnpm build:server`. Run the following commands from that checkout. Keep exports, mappings, and reports in a private directory outside the checkout. They contain account names, identifiers, and viewing interests.
+
+### Export Ombi
+
+Use a snapshot of the main Ombi database with the 4K movie columns and TV `ExternalProviderId`. The export reads only selected columns from six tables. It needs JSON functions in the source database. Stop on any SQL error. Older schemas may need an Ombi upgrade on a copy first.
+
+For SQLite, run the following command using a recent SQLite CLI.
+
+```bash
+umask 077
+mkdir -p "$HOME/ombi-import"
+import_dir="$HOME/ombi-import"
+sqlite3 -bail -readonly /path/to/Ombi.db < server/lib/ombi/export.sql > "$import_dir/history.jsonl"
+```
+
+For MySQL or MariaDB, use a SELECT-only account with a private client option file containing the connection settings. For remote connections, configure server certificate verification. Substitute `mariadb` for `mysql` when using the MariaDB client.
+
+```bash
+umask 077
+mkdir -p "$HOME/ombi-import"
+import_dir="$HOME/ombi-import"
+mysql --defaults-file="$HOME/.ombi-reader.cnf" --batch --raw --skip-column-names --default-character-set=utf8mb4 ombi \
+  < server/lib/ombi/export.sql > "$import_dir/history.jsonl"
+```
+
+### Review accounts and titles
+
+For SQLite, set `CONFIG_DIRECTORY` to the absolute path of the copied Seerr config directory containing `db/db.sqlite3`. For PostgreSQL, use Seerr's existing secure environment configuration, including `DB_TYPE=postgres`, with the host and database pointing at the copy. Never put passwords in the command line. Verify the destination before continuing.
+
+```bash
+node dist/scripts/ombi --source "$import_dir/history.jsonl" > "$import_dir/accounts.json"
+```
+
+The first report lists Ombi `owners` and Seerr `users`. Every owner needs an explicit mapping. Compare IDs and names privately. The importer suggests matching Plex, Emby, and Jellyfin provider IDs within the same provider. Check that they refer to the same server and person. Multiple candidates indicate a collision. Local users and Emby Connect require manual identification. Names and email addresses never assign requests automatically.
+
+Create `mapping.json` in the private directory. Use Ombi account IDs as keys and numeric Seerr user IDs as values. Map multiple accounts to the same user only after verifying ownership. Unmapped and orphaned requests are skipped. The importer never creates accounts.
+
+```json
+{
+  "users": { "source-account-a": 7, "source-account-b": 12 },
+  "media": { "tv:42": 12345 }
+}
+```
+
+The optional `media` object maps `movie:<MovieRequests.Id>` or `tv:<ChildRequests.Id>` to a verified TMDB ID. This overrides conflicting external IDs for that request. Both movie variants share the override. Omit the example mapping unless it applies.
+
+```bash
+node dist/scripts/ombi --source "$import_dir/history.jsonl" --map "$import_dir/mapping.json" > "$import_dir/preview.json"
+```
+
+Review `eligible`, `skipped`, `newMedia`, each request's owner, title, TMDB ID, date, seasons, and any `skip` reason. Correct the mappings and repeat the preview as needed. The importer uses movie `TheMovieDbId` and TV `ExternalProviderId`. It checks IMDb and TVDB conflicts against Seerr, skips ambiguous matches and blocklisted titles, and never guesses by title. It cannot detect every stale ID offline. Verify unfamiliar IDs before applying, especially for new media.
+
+### Apply and verify
+
+Replace `REVIEWED_DIGEST` with the digest from the reviewed preview. Applying recalculates the plan and aborts on a mismatch. Only eligible rows are inserted, in a single transaction. A database error rolls back the batch.
+
+```bash
+node dist/scripts/ombi --source "$import_dir/history.jsonl" --map "$import_dir/mapping.json" \
+  --apply REVIEWED_DIGEST > "$import_dir/result.json"
+```
+
+Repeat the preview with the same files. Expect zero eligible rows. Restart Seerr and check **Requests** for several users, sorting by date added. The default ID order may show imported history first. To undo an applied import, stop Seerr and restore the backup before accepting new requests. Repeat the preview and review on the final destination before applying there. Remove private working files when finished.
+
+## What appears in Seerr
+
+- Available, approved, and pending entries become completed history. Denied entries become declined unless already available. Original states appear in `sourceStatus`. No pending approvals, downloads, or notifications are initiated. Imported requests are excluded from quotas.
+- Existing media and requests stay unchanged. New media starts with unknown availability until a library scan. Quality profile IDs, paths, tags, and servers belong to individual Sonarr or Radarr installations and are omitted. Normal Seerr request pages may still query configured services.
+- Standard and 4K movie dates produce separate entries using the single owner Ombi records. TV uses each child request's recorded seasons, including specials and seasons without marked episodes. Partial episodes become season-level history. See `seasonDetails` for episode counts. Missing seasons are skipped. The tool never expands a show to all current seasons.
+- Request dates use UTC with millisecond precision. Invalid, pre-2000, and future dates are skipped. Identical user, media type, TMDB ID, quality, date, and season set count as one request. Different dates preserve repeat requests. Changing mappings after import can produce additional records.
+- Music, subscriptions, deleted requests surviving only in logs, and per-episode history are outside the import. The tool loads the export and destination indexes in memory.
