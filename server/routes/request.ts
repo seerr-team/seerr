@@ -11,7 +11,7 @@ import {
   MediaStatus,
   MediaType,
 } from '@server/constants/media';
-import { getRepository } from '@server/datasource';
+import dataSource, { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import {
   BlocklistedMediaError,
@@ -21,6 +21,7 @@ import {
   QuotaRestrictedError,
   RequestPermissionError,
 } from '@server/entity/MediaRequest';
+import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import type {
@@ -146,6 +147,7 @@ requestRoutes.get<Record<string, unknown>, RequestResultsResponse>(
       let query = getRepository(MediaRequest)
         .createQueryBuilder('request')
         .leftJoinAndSelect('request.media', 'media')
+        .leftJoinAndSelect('media.seasons', 'mediaSeasons')
         .leftJoinAndSelect('request.seasons', 'seasons')
         .leftJoinAndSelect('request.modifiedBy', 'modifiedBy')
         .leftJoinAndSelect('request.requestedBy', 'requestedBy')
@@ -616,11 +618,14 @@ requestRoutes.put<{ requestId: string }>(
             const show = await tmdb.getTvShow({ tvId: request.media.tmdbId });
             tmdbMedia = show;
             if (addedSeasons.length > 0) {
-              const { seasons, tvdbNumbering } = await getProviderSeasons(show);
+              const { seasons, numberingTvdbId } =
+                await getProviderSeasons(show);
 
               if (
-                request.tvdbNumbering != null &&
-                tvdbNumbering !== request.tvdbNumbering
+                (request.tvdbNumbering != null &&
+                  (numberingTvdbId != null) !== request.tvdbNumbering) ||
+                (request.numberingTvdbId != null &&
+                  numberingTvdbId !== request.numberingTvdbId)
               ) {
                 return next({
                   status: 400,
@@ -870,6 +875,87 @@ requestRoutes.post<{
             status: 409,
             message: 'Only failed requests can be retried.',
           });
+        }
+
+        const { tvdbId, seasonOverrides } = (req.body ?? {}) as {
+          tvdbId?: number;
+          seasonOverrides?: {
+            seasonNumber: number;
+            dispatchedSeasonNumber: number;
+          }[];
+        };
+
+        const requestedSeasons = request.seasons.map(
+          (season) => season.seasonNumber
+        );
+
+        // an alias is stored against the show, so accepting one for a season
+        // outside this request would affect media nobody asked about
+        if (
+          seasonOverrides?.some(
+            (override) => !requestedSeasons.includes(override.seasonNumber)
+          )
+        ) {
+          return next({
+            status: 400,
+            message: 'Season overrides must refer to seasons in this request.',
+          });
+        }
+
+        // the request's aliases were confirmed against the series it was last sent to
+        const switchesSeries =
+          !!tvdbId &&
+          tvdbId !== (request.overrideTvdbId ?? request.media.tvdbId);
+
+        if (tvdbId) {
+          request.overrideTvdbId = tvdbId;
+        }
+
+        // saved while still FAILED so the series and its aliases commit together before dispatch
+        if (seasonOverrides?.length || switchesSeries) {
+          // a concurrent retry for the same show would otherwise save over these aliases
+          await mediaLock.dispatch(
+            mediaKey(MediaType.TV, request.media.tmdbId),
+            () =>
+              dataSource.transaction(async (em) => {
+                const media = await em.getRepository(Media).findOneOrFail({
+                  where: { id: request.media.id },
+                });
+
+                if (switchesSeries) {
+                  for (const season of media.seasons) {
+                    if (requestedSeasons.includes(season.seasonNumber)) {
+                      season.dispatchedSeasonNumber = null;
+                    }
+                  }
+                }
+
+                for (const override of seasonOverrides ?? []) {
+                  const season = media.seasons.find(
+                    (s) => s.seasonNumber === override.seasonNumber
+                  );
+
+                  if (season) {
+                    season.dispatchedSeasonNumber =
+                      override.dispatchedSeasonNumber;
+                  } else {
+                    // a request only creates SeasonRequest rows, so a show that was
+                    // never scanned has nothing here to carry the alias
+                    media.seasons.push(
+                      new Season({
+                        seasonNumber: override.seasonNumber,
+                        dispatchedSeasonNumber: override.dispatchedSeasonNumber,
+                        status: MediaStatus.UNKNOWN,
+                        status4k: MediaStatus.UNKNOWN,
+                      })
+                    );
+                  }
+                }
+
+                await em.getRepository(Media).save(media);
+                await em.getRepository(MediaRequest).save(request);
+              })
+          );
         }
 
         // this also triggers updating the parent media's status & sending to *arr

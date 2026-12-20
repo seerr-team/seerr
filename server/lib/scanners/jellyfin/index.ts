@@ -12,6 +12,7 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
+import { MediaType } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
@@ -24,6 +25,7 @@ import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { getHostname } from '@server/utils/getHostname';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 interface JellyfinSyncStatus extends StatusBase {
@@ -184,7 +186,10 @@ class JellyfinScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tvdbSeasons: boolean;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -206,16 +211,20 @@ class JellyfinScanner
       : await getMetadataProvider('tv');
 
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
-        tvId: Number(tmdbId),
-      });
+      const { show, tvdbSeasons } =
+        await metadataProvider.getTvShowWithSeasonSource({
+          tvId: Number(tmdbId),
+        });
+
+      return { tvShow: show, tvdbSeasons };
     }
 
-    return tvShow;
+    return { tvShow, tvdbSeasons: false };
   }
 
   private async processJellyfinShow(jellyfinitem: JellyfinLibraryItem) {
     let tvShow: TmdbTvScanDetails | TmdbTvDetails | null = null;
+    let tvdbSeasons = false;
 
     try {
       const Id =
@@ -231,11 +240,11 @@ class JellyfinScanner
 
       if (metadata.ProviderIds.Tmdb || metadata.ProviderIds.TheMovieDb) {
         try {
-          tvShow = await this.getTvShow({
+          ({ tvShow, tvdbSeasons } = await this.getTvShow({
             tmdbId: Number(
               metadata.ProviderIds.Tmdb || metadata.ProviderIds.TheMovieDb
             ),
-          });
+          }));
         } catch {
           this.log('Unable to find TMDb ID for this title.', 'debug', {
             jellyfinitem,
@@ -245,9 +254,9 @@ class JellyfinScanner
 
       if (!tvShow && metadata.ProviderIds.Tvdb) {
         try {
-          tvShow = await this.getTvShow({
+          ({ tvShow, tvdbSeasons } = await this.getTvShow({
             tvdbId: Number(metadata.ProviderIds.Tvdb),
-          });
+          }));
         } catch {
           this.log('Unable to find TVDb ID for this title.', 'debug', {
             jellyfinitem,
@@ -281,6 +290,12 @@ class JellyfinScanner
       if (tvShow) {
         const seasons = tvShow.seasons;
         const jellyfinSeasons = await this.jfClient.getSeasons(Id);
+        const media = await this.getExisting(tvShow.id, MediaType.TV);
+        const applyMappings = appliesSeasonMappings(
+          tvdbSeasons,
+          tvShow,
+          media?.tvdbId
+        );
 
         const processableSeasons: ProcessableSeason[] = [];
 
@@ -290,6 +305,12 @@ class JellyfinScanner
           : seasons.filter((sn) => sn.season_number !== 0);
 
         for (const season of filteredSeasons) {
+          const external =
+            (applyMappings
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const matchedJellyfinSeason = jellyfinSeasons.find((md) => {
             if (tvdbSeasonFromAnidb) {
               // In AniDB we don't have the concept of seasons,
@@ -301,7 +322,7 @@ class JellyfinScanner
                 md.IndexNumber === 1
               );
             } else {
-              return Number(md.IndexNumber) === season.season_number;
+              return Number(md.IndexNumber) === external;
             }
           });
 

@@ -19,6 +19,7 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 type SyncStatus = StatusBase & {
@@ -221,9 +222,18 @@ class SonarrScanner
         ? await getMetadataProvider('anime')
         : await getMetadataProvider('tv');
 
+      let tvdbSeasons = false;
+
       if (!(metadataProvider instanceof TheMovieDb)) {
-        tvShow = await metadataProvider.getTvShow({ tvId: tmdbId });
+        ({ show: tvShow, tvdbSeasons } =
+          await metadataProvider.getTvShowWithSeasonSource({ tvId: tmdbId }));
       }
+
+      const applyMappings = appliesSeasonMappings(
+        tvdbSeasons,
+        tvShow,
+        sonarrSeries.tvdbId
+      );
 
       const settings = getSettings();
 
@@ -232,22 +242,26 @@ class SonarrScanner
           (sn) => settings.main.enableSpecialEpisodes || sn.season_number !== 0
         )
         .map((season) => {
+          const external =
+            (applyMappings
+              ? media?.seasons.find(
+                  (s) => s.seasonNumber === season.season_number
+                )?.dispatchedSeasonNumber
+              : undefined) ?? season.season_number;
           const sonarrSeason = sonarrSeries.seasons.find(
-            (s) => s.seasonNumber === season.season_number
+            (s) => s.seasonNumber === external
           );
-          if (!sonarrSeason) {
-            return {
-              seasonNumber: season.season_number,
-              episodeCount: season.episode_count,
-              monitored: false,
-              statistics: {
-                episodeFileCount: 0,
-                totalEpisodeCount: season.episode_count,
-              },
-            };
-          } else {
-            return sonarrSeason;
-          }
+
+          return {
+            // always TMDB's number, so an overridden season is never stored
+            // under the number Sonarr knows it by
+            seasonNumber: season.season_number,
+            monitored: sonarrSeason?.monitored ?? false,
+            statistics: sonarrSeason?.statistics ?? {
+              episodeFileCount: 0,
+              totalEpisodeCount: season.episode_count,
+            },
+          };
         });
 
       for (const season of filteredSeasons) {

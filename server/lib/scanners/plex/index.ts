@@ -9,6 +9,7 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
+import { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import type {
@@ -20,6 +21,7 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
 
 const imdbRegex = new RegExp(/imdb:\/\/(tt[0-9]+)/);
@@ -270,7 +272,10 @@ class PlexScanner
   }: {
     tmdbId?: number;
     tvdbId?: number;
-  }): Promise<TmdbTvScanDetails | TmdbTvDetails> {
+  }): Promise<{
+    tvShow: TmdbTvScanDetails | TmdbTvDetails;
+    tvdbSeasons: boolean;
+  }> {
     let tvShow;
 
     if (tmdbId) {
@@ -292,12 +297,15 @@ class PlexScanner
       : await getMetadataProvider('tv');
 
     if (!(metadataProvider instanceof TheMovieDb)) {
-      tvShow = await metadataProvider.getTvShow({
-        tvId: Number(tmdbId),
-      });
+      const { show, tvdbSeasons } =
+        await metadataProvider.getTvShowWithSeasonSource({
+          tvId: Number(tmdbId),
+        });
+
+      return { tvShow: show, tvdbSeasons };
     }
 
-    return tvShow;
+    return { tvShow, tvdbSeasons: false };
   }
 
   private async processPlexShow(plexitem: PlexLibraryItem) {
@@ -324,12 +332,18 @@ class PlexScanner
       await this.processHamaSpecials(metadata, mediaIds.tvdbId);
     }
 
-    const tvShow = await this.getTvShow({
+    const { tvShow, tvdbSeasons } = await this.getTvShow({
       tmdbId: mediaIds.tmdbId,
     });
 
     const seasons = tvShow.seasons;
     const processableSeasons: ProcessableSeason[] = [];
+    const media = await this.getExisting(tvShow.id, MediaType.TV);
+    const applyMappings = appliesSeasonMappings(
+      tvdbSeasons,
+      tvShow,
+      media?.tvdbId
+    );
 
     const settings = getSettings();
     const filteredSeasons = settings.main.enableSpecialEpisodes
@@ -337,8 +351,13 @@ class PlexScanner
       : seasons.filter((sn) => sn.season_number !== 0);
 
     for (const season of filteredSeasons) {
+      const external =
+        (applyMappings
+          ? media?.seasons.find((s) => s.seasonNumber === season.season_number)
+              ?.dispatchedSeasonNumber
+          : undefined) ?? season.season_number;
       const matchedPlexSeason = metadata.Children?.Metadata.find(
-        (md) => Number(md.index) === season.season_number
+        (md) => Number(md.index) === external
       );
 
       if (matchedPlexSeason) {

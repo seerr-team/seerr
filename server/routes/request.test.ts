@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 
 import type { AddSeriesOptions } from '@server/api/servarr/sonarr';
@@ -958,6 +959,7 @@ describe('PUT /request/:requestId (season availability)', () => {
     t.mock.method(Tvdb, 'getInstance', async () => ({
       getTvShowWithSeasonSource: async () => ({
         show: {
+          external_ids: { tvdb_id: 184871 },
           seasons: [
             { season_number: 1, episode_count: 10 },
             { season_number: 8, episode_count: 10 },
@@ -1005,6 +1007,41 @@ describe('PUT /request/:requestId (season availability)', () => {
       saved.seasons.map((s) => s.seasonNumber),
       [1]
     );
+  });
+
+  it('refuses to add a season once the numbering series has changed', async (t) => {
+    const requester = await seedUser('demo@seerr.dev');
+    const mediaRequest = await seedTvRequest(requester, [1]);
+    await getRepository(MediaRequest).update(mediaRequest.id, {
+      tvdbNumbering: true,
+      numberingTvdbId: 300001,
+    });
+
+    const { metadataSettings } = getSettings();
+    metadataSettings.tv = MetadataProviderType.TVDB;
+    t.after(() => {
+      metadataSettings.tv = MetadataProviderType.TMDB;
+    });
+    t.mock.method(Tvdb, 'getInstance', async () => ({
+      getTvShowWithSeasonSource: async () => ({
+        show: {
+          external_ids: { tvdb_id: 300002 },
+          seasons: [
+            { season_number: 1, episode_count: 10 },
+            { season_number: 2, episode_count: 10 },
+          ],
+        },
+        tvdbSeasons: true,
+      }),
+    }));
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.put(`/request/${mediaRequest.id}`).send({
+      mediaType: MediaType.TV,
+      seasons: [1, 2],
+    });
+
+    assert.strictEqual(res.status, 400);
   });
 
   it('keeps the seasons it already holds once they are available', async () => {
@@ -1670,6 +1707,106 @@ describe('POST /request/:requestId/retry', () => {
 
     const persisted = await repo.findOneOrFail({ where: { id: failed.id } });
     assert.strictEqual(persisted.status, MediaRequestStatus.APPROVED);
+  });
+
+  it('keeps one alias row when two retries map the same season at once', async (t) => {
+    const standard = await seedPendingTvRequest(MediaRequestStatus.FAILED);
+    const fourK = await getRepository(MediaRequest).save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.FAILED,
+        media: standard.media,
+        requestedBy: standard.requestedBy,
+        is4k: true,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 1,
+            status: MediaRequestStatus.FAILED,
+          }),
+        ],
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    t.mock.method(
+      MediaRequestSubscriber.prototype,
+      'sendToSonarr',
+      async () => false
+    );
+
+    const seasonOverrides = [{ seasonNumber: 1, dispatchedSeasonNumber: 11 }];
+    const results = await Promise.all([
+      admin.post(`/request/${standard.id}/retry`).send({ seasonOverrides }),
+      admin.post(`/request/${fourK.id}/retry`).send({ seasonOverrides }),
+    ]);
+
+    assert.deepStrictEqual(
+      results.map((r) => r.status),
+      [200, 200]
+    );
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { id: standard.media.id },
+    });
+    assert.deepStrictEqual(
+      media.seasons.map((season) => [
+        season.seasonNumber,
+        season.dispatchedSeasonNumber,
+      ]),
+      [[1, 11]]
+    );
+  });
+
+  describe('mappings across a series switch', () => {
+    // the last retry picked series 100 and mapped season 1 to 11
+    async function retryMappedRequest(t: TestContext, body: object) {
+      const failed = await seedPendingTvRequest(MediaRequestStatus.FAILED, {
+        overrideTvdbId: 100,
+      });
+      failed.media.seasons = [
+        new Season({
+          seasonNumber: 1,
+          dispatchedSeasonNumber: 11,
+          status: MediaStatus.UNKNOWN,
+          status4k: MediaStatus.UNKNOWN,
+        }),
+      ];
+      await getRepository(Media).save(failed.media);
+      const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+      t.mock.method(
+        MediaRequestSubscriber.prototype,
+        'sendToSonarr',
+        async () => false
+      );
+
+      const res = await admin.post(`/request/${failed.id}/retry`).send(body);
+      assert.strictEqual(res.status, 200);
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { id: failed.media.id },
+      });
+
+      return media.seasons[0].dispatchedSeasonNumber;
+    }
+
+    it('drops a mapping the retry does not supply when it switches the series', async (t) => {
+      assert.strictEqual(await retryMappedRequest(t, { tvdbId: 200 }), null);
+    });
+
+    it('keeps the mapping the retry supplies when it switches the series', async (t) => {
+      assert.strictEqual(
+        await retryMappedRequest(t, {
+          tvdbId: 200,
+          seasonOverrides: [{ seasonNumber: 1, dispatchedSeasonNumber: 12 }],
+        }),
+        12
+      );
+    });
+
+    it('keeps existing mappings when the retry keeps the series', async (t) => {
+      assert.strictEqual(await retryMappedRequest(t, { tvdbId: 100 }), 11);
+    });
   });
 });
 

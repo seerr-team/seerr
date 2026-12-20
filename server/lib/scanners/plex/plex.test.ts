@@ -856,4 +856,71 @@ describe('Plex Scanner', () => {
       assert.strictEqual(updated.status4k, MediaStatus.UNKNOWN);
     });
   });
+
+  describe('season aliases', () => {
+    it('reads a mapped season from the library season it maps to', async () => {
+      const library: Library = {
+        id: 'lib-alias',
+        name: 'TV',
+        enabled: true,
+        type: 'show',
+      };
+      const tmdbId = 9050;
+      const showKey = 'alias-show';
+
+      await getRepository(Media).save(
+        new Media({
+          tmdbId,
+          mediaType: MediaType.TV,
+          status: MediaStatus.PROCESSING,
+          status4k: MediaStatus.UNKNOWN,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              dispatchedSeasonNumber: 2,
+              status: MediaStatus.PROCESSING,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      configurePlexLibraries([library]);
+      getTvShowImpl = async () => fakeTmdbShow(tmdbId);
+      getLibrariesImpl = async () => [
+        {
+          type: 'show',
+          key: library.id,
+          title: library.name,
+          agent: 'tv.plex.agents.series',
+        },
+      ];
+      getLibraryContentsImpl = async (id: string) =>
+        id === library.id
+          ? { totalSize: 1, items: [fakePlexLibraryShow(showKey, tmdbId)] }
+          : { totalSize: 0, items: [] };
+      getMetadataImpl = async (key: string) => {
+        if (key === showKey) {
+          return fakePlexShowMetadata(showKey, tmdbId, [
+            fakePlexSeason(2, `${showKey}-s2`),
+          ]);
+        }
+        throw new Error('404');
+      };
+      getChildrenMetadataImpl = async (key: string) =>
+        key === `${showKey}-s2` ? fakePlexEpisodes(key, 10, 1920) : [];
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      const updated = await getRepository(Media).findOneOrFail({
+        where: { tmdbId, mediaType: MediaType.TV },
+        relations: ['seasons'],
+      });
+
+      assert.strictEqual(
+        updated.seasons.find((season) => season.seasonNumber === 1)?.status,
+        MediaStatus.AVAILABLE
+      );
+    });
+  });
 });
