@@ -21,6 +21,7 @@ import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 import { uniqWith } from 'lodash';
+import { IsNull } from 'typeorm';
 
 type SyncStatus = StatusBase & {
   currentServer: SonarrSettings;
@@ -45,10 +46,12 @@ class SonarrScanner
   // Season numbers keyed on tmdbId, as media.tvdbId can be null. Excludes unmonitored seasons.
   private processingTmdbIds: Map<number, Set<number>> = new Map();
   private processing4kTmdbIds: Map<number, Set<number>> = new Map();
+  private failedTmdbIds: Set<number> = new Set();
+  private failed4kTmdbIds: Set<number> = new Set();
   // A lookup can fail before its tmdbId is known, so failures are matched through other servers' lookups.
   private failedTvdbIds: Set<number> = new Set();
   private failed4kTvdbIds: Set<number> = new Set();
-  private tmdbIdsByTvdbId: Map<number, number> = new Map();
+  private tmdbIdsByTvdbId: Map<number, Set<number>> = new Map();
   private didScanStandard = false;
   private didScan4k = false;
   private serverReturnedEmpty = false;
@@ -78,6 +81,8 @@ class SonarrScanner
     this.scannedSeriesIds.clear();
     this.processingTmdbIds.clear();
     this.processing4kTmdbIds.clear();
+    this.failedTmdbIds.clear();
+    this.failed4kTmdbIds.clear();
     this.failedTvdbIds.clear();
     this.failed4kTvdbIds.clear();
     this.tmdbIdsByTvdbId.clear();
@@ -162,9 +167,13 @@ class SonarrScanner
 
       await this.resolveStatusResets((media, is4k, seasonNumber) => {
         const scanComplete = is4k ? this.didScan4k : this.didScanStandard;
-        const failedToScan = [
-          ...(is4k ? this.failed4kTvdbIds : this.failedTvdbIds),
-        ].some((tvdbId) => this.tmdbIdsByTvdbId.get(tvdbId) === media.tmdbId);
+        const failedToScan =
+          (is4k ? this.failed4kTmdbIds : this.failedTmdbIds).has(
+            media.tmdbId
+          ) ||
+          [...(is4k ? this.failed4kTvdbIds : this.failedTvdbIds)].some(
+            (tvdbId) => this.tmdbIdsByTvdbId.get(tvdbId)?.has(media.tmdbId)
+          );
         const processingIds = is4k
           ? this.processing4kTmdbIds
           : this.processingTmdbIds;
@@ -196,14 +205,64 @@ class SonarrScanner
     }
     this.scannedSeriesIds.add(`${this.currentServer.id}-${sonarrSeries.id}`);
 
+    const mediaRepository = getRepository(Media);
+
+    // one Sonarr series can back several TMDB entries, each with its own
+    // season aliases, so every matching row is processed on its own terms
+    let rows: Media[];
+
     try {
-      const mediaRepository = getRepository(Media);
+      rows = await mediaRepository.find({
+        where: [
+          { mediaType: MediaType.TV, tvdbId: sonarrSeries.tvdbId },
+          // a listing sent while another row held its TVDB ID is linked only by server, series ID and slug
+          {
+            mediaType: MediaType.TV,
+            tvdbId: IsNull(),
+            // a new server can take a deleted one's ID, so the slug confirms it is the same series
+            ...(server4k
+              ? {
+                  serviceId4k: this.currentServer.id,
+                  externalServiceId4k: sonarrSeries.id,
+                  externalServiceSlug4k: sonarrSeries.titleSlug,
+                }
+              : {
+                  serviceId: this.currentServer.id,
+                  externalServiceId: sonarrSeries.id,
+                  externalServiceSlug: sonarrSeries.titleSlug,
+                }),
+          },
+        ],
+      });
+    } catch (e) {
+      (server4k ? this.failed4kTvdbIds : this.failedTvdbIds).add(
+        sonarrSeries.tvdbId
+      );
+      this.log('Failed to process Sonarr media', 'error', {
+        errorMessage: e.message,
+        title: sonarrSeries.title,
+      });
+      return;
+    }
+
+    if (!rows.length) {
+      await this.processSeriesForMedia(sonarrSeries, server4k, undefined);
+      return;
+    }
+
+    for (const media of rows) {
+      await this.processSeriesForMedia(sonarrSeries, server4k, media);
+    }
+  }
+
+  private async processSeriesForMedia(
+    sonarrSeries: SonarrSeries,
+    server4k: boolean,
+    media: Media | undefined
+  ) {
+    try {
       const processableSeasons: ProcessableSeason[] = [];
       let tvShow: TmdbTvScanDetails | TmdbTvDetails;
-
-      const media = await mediaRepository.findOne({
-        where: { tvdbId: sonarrSeries.tvdbId },
-      });
 
       if (!media || !media.tmdbId) {
         tvShow = await this.tmdb.getShowByTvdbIdForScan({
@@ -214,7 +273,12 @@ class SonarrScanner
       }
 
       const tmdbId = tvShow.id;
-      this.tmdbIdsByTvdbId.set(sonarrSeries.tvdbId, tmdbId);
+      this.tmdbIdsByTvdbId.set(
+        sonarrSeries.tvdbId,
+        (
+          this.tmdbIdsByTvdbId.get(sonarrSeries.tvdbId) ?? new Set<number>()
+        ).add(tmdbId)
+      );
       (server4k ? this.scanned4kTmdbIds : this.scannedTmdbIds).add(tmdbId);
       const metadataProvider = tvShow.keywords.results.some(
         (keyword: TmdbKeyword) => keyword.id === ANIME_KEYWORD_ID
@@ -300,12 +364,20 @@ class SonarrScanner
         is4k: server4k,
       });
     } catch (e) {
-      (server4k ? this.failed4kTvdbIds : this.failedTvdbIds).add(
-        sonarrSeries.tvdbId
-      );
+      // scoped per row so one failure cannot skip the sibling entries
+      if (media) {
+        (server4k ? this.failed4kTmdbIds : this.failedTmdbIds).add(
+          media.tmdbId
+        );
+      } else {
+        (server4k ? this.failed4kTvdbIds : this.failedTvdbIds).add(
+          sonarrSeries.tvdbId
+        );
+      }
       this.log('Failed to process Sonarr media', 'error', {
         errorMessage: e.message,
         title: sonarrSeries.title,
+        tmdbId: media?.tmdbId,
       });
     }
   }

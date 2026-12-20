@@ -323,42 +323,25 @@ describe('BaseScanner', () => {
       );
     });
 
-    it('drops the TVDB ID from a new show when another row claims it first', async (t) => {
-      let claimed = false;
-      t.mock.method(
-        Repository.prototype as unknown as { save: SaveMethod },
-        'save',
-        async function (this: unknown, ...args: unknown[]) {
-          if (!claimed && args[0] instanceof Media && args[0].tmdbId === 7102) {
-            claimed = true;
-            await repositorySave.call(
-              this,
-              new Media({
-                tmdbId: 7103,
-                tvdbId: 81102,
-                mediaType: MediaType.TV,
-                status: MediaStatus.UNKNOWN,
-                status4k: MediaStatus.UNKNOWN,
-              })
-            );
-          }
-
-          return repositorySave.apply(this, args);
-        }
+    it('keeps the TVDB ID on a new show that another row already has', async () => {
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 7103,
+          tvdbId: 81102,
+          mediaType: MediaType.TV,
+          status: MediaStatus.UNKNOWN,
+          status4k: MediaStatus.UNKNOWN,
+        })
       );
 
       await new HarnessScanner().createShow(7102, 81102);
 
-      const mediaRepository = getRepository(Media);
       const created = await mediaRepository.findOneOrFail({
         where: { tmdbId: 7102 },
       });
-      const owner = await mediaRepository.findOneOrFail({
-        where: { tvdbId: 81102 },
-      });
 
-      assert.strictEqual(created.tvdbId, null);
-      assert.strictEqual(owner.tmdbId, 7103);
+      assert.strictEqual(created.tvdbId, 81102);
     });
   });
 });

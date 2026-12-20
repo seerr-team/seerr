@@ -710,34 +710,21 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     return true;
   }
 
-  // returns the ID the row holds afterwards, which may not be the one found
-  private async storeFoundTvdbId(
+  // returns the ID the row holds afterwards, which may not be the one given
+  private async fillMissingTvdbId(
     manager: EntityManager,
     mediaId: number,
     tvdbId: number
   ): Promise<number | undefined> {
     const mediaRepository = manager.getRepository(Media);
-    const conflict = await mediaRepository.findOne({ where: { tvdbId } });
+    // only the empty column is written, so a concurrent scan's changes survive
+    const { affected } = await mediaRepository.update(
+      { id: mediaId, tvdbId: IsNull() },
+      { tvdbId }
+    );
 
-    if (!conflict) {
-      try {
-        // only the empty column, in a savepoint, so a scan or an ID claim can't fail the request
-        const { affected } = await withNestedTransaction(manager, (nested) =>
-          nested
-            .getRepository(Media)
-            .update({ id: mediaId, tvdbId: IsNull() }, { tvdbId })
-        );
-
-        if (affected) {
-          return tvdbId;
-        }
-      } catch (e) {
-        const owner = await mediaRepository.findOne({ where: { tvdbId } });
-
-        if (!owner) {
-          throw e;
-        }
-      }
+    if (affected) {
+      return tvdbId;
     }
 
     const media = await mediaRepository.findOne({ where: { id: mediaId } });
@@ -827,17 +814,16 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
         tmdbLoaded = true;
 
+        // the scanner matches Sonarr series to rows by the stored ID, so it wins over TMDB's
         let tvdbId =
-          entity.overrideTvdbId ?? series.external_ids.tvdb_id ?? media.tvdbId;
-        let foundTvdbId: number | undefined;
+          entity.overrideTvdbId ?? media.tvdbId ?? series.external_ids.tvdb_id;
 
         if (!tvdbId) {
           // TheTVDB being unavailable must not skip the Sonarr fallback
           const tvdb = await Tvdb.getInstance().catch(() => null);
-          foundTvdbId =
+          tvdbId =
             (await tvdb?.resolveTvdbId(media.tmdbId)) ??
             (await sonarr.getSeriesByTmdbId(media.tmdbId))?.tvdbId;
-          tvdbId = foundTvdbId;
         }
 
         if (!tvdbId) {
@@ -892,19 +878,40 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           return false;
         }
 
-        if (entity.overrideTvdbId && !media.tvdbId) {
-          await this.storeFoundTvdbId(manager, media.id, entity.overrideTvdbId);
-        }
+        // written only after the season check, so a rejected request never redirects a scan
+        if (entity.overrideTvdbId) {
+          if (media.tvdbId !== entity.overrideTvdbId) {
+            await mediaRepository.update(media.id, {
+              tvdbId: entity.overrideTvdbId,
+            });
 
-        if (foundTvdbId) {
-          const storedTvdbId = await this.storeFoundTvdbId(
+            // mappings on other seasons were confirmed against the previous series
+            const staleMappings = media.seasons
+              .filter(
+                (season) =>
+                  season.dispatchedSeasonNumber != null &&
+                  !entity.seasons.some(
+                    (requested) =>
+                      requested.seasonNumber === season.seasonNumber
+                  )
+              )
+              .map((season) => season.id);
+
+            if (staleMappings.length) {
+              await manager
+                .getRepository(Season)
+                .update(staleMappings, { dispatchedSeasonNumber: null });
+            }
+          }
+        } else if (!media.tvdbId) {
+          const storedTvdbId = await this.fillMissingTvdbId(
             manager,
             media.id,
-            foundTvdbId
+            tvdbId
           );
 
           // a request created meanwhile can store its own ID first
-          if (storedTvdbId && storedTvdbId !== foundTvdbId) {
+          if (storedTvdbId && storedTvdbId !== tvdbId) {
             if (
               !(await this.checkSeasonNumbering(
                 entity,
