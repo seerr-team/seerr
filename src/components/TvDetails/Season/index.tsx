@@ -58,7 +58,13 @@ const Season = ({ seasonNumber, tvId }: SeasonProps) => {
                 {episode.stillPath && (
                   <div className="relative aspect-video xl:h-32">
                     <CachedImage
-                      type="tmdb"
+                      type={
+                        episode.stillPath.startsWith(
+                          'https://artworks.thetvdb.com/'
+                        )
+                          ? 'tvdb'
+                          : 'tmdb'
+                      }
                       className="rounded-lg object-contain"
                       src={episode.stillPath}
                       alt=""
