@@ -156,6 +156,7 @@ const RequestCardError = ({ requestData }: RequestCardErrorProps) => {
                     </Badge>
                   ) : (
                     <StatusBadge
+                      requestStatus={requestData.status}
                       status={
                         requestData.media[
                           requestData.is4k ? 'status4k' : 'status'
@@ -459,6 +460,7 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
               </Badge>
             ) : (
               <StatusBadge
+                requestStatus={requestData.status}
                 status={
                   requestData.media[requestData.is4k ? 'status4k' : 'status']
                 }

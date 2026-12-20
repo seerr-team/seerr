@@ -6,7 +6,7 @@ import useSettings from '@app/hooks/useSettings';
 import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
-import { MediaStatus } from '@server/constants/media';
+import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import { MediaServerType, ServerType } from '@server/constants/server';
 import type { DownloadingItem } from '@server/lib/downloadtracker';
 import { useIntl } from 'react-intl';
@@ -23,6 +23,7 @@ const messages = defineMessages('components.StatusBadge', {
 
 interface StatusBadgeProps {
   status?: MediaStatus;
+  requestStatus?: MediaRequestStatus;
   downloadItem?: DownloadingItem[];
   is4k?: boolean;
   inProgress?: boolean;
@@ -36,6 +37,7 @@ interface StatusBadgeProps {
 
 const StatusBadge = ({
   status,
+  requestStatus,
   downloadItem = [],
   is4k = false,
   inProgress = false,
@@ -155,6 +157,15 @@ const StatusBadge = ({
   );
 
   switch (status) {
+    case MediaStatus.UNKNOWN:
+      // Request history can be complete before a scan establishes availability.
+      return requestStatus === MediaRequestStatus.COMPLETED ? (
+        <Badge badgeType="success">
+          {intl.formatMessage(is4k ? messages.status4k : messages.status, {
+            status: intl.formatMessage(globalMessages.completed),
+          })}
+        </Badge>
+      ) : null;
     case MediaStatus.AVAILABLE:
       return (
         <Tooltip
