@@ -589,11 +589,26 @@ class BaseScanner<T> {
             (s) => s.status4k === MediaStatus.AVAILABLE
           );
 
+        let mediaTvdbId = tvdbId;
+
+        if (mediaTvdbId) {
+          const tvdbConflict = await mediaRepository.findOne({
+            where: { tvdbId: mediaTvdbId },
+          });
+
+          if (tvdbConflict) {
+            this.log(
+              `Skipping TVDB ID ${mediaTvdbId} for ${title}, already owned by TMDB ${tvdbConflict.tmdbId}`
+            );
+            mediaTvdbId = undefined;
+          }
+        }
+
         const newMedia = new Media({
           mediaType: MediaType.TV,
           seasons: newSeasons,
           tmdbId,
-          tvdbId,
+          tvdbId: mediaTvdbId,
           mediaAddedAt,
           serviceId: !is4k ? serviceId : undefined,
           serviceId4k: is4k ? serviceId : undefined,
@@ -663,7 +678,31 @@ class BaseScanner<T> {
                   : MediaStatus.UNKNOWN,
         });
         newMedia.addPlexRatingKey(ratingKey);
-        await mediaRepository.save(newMedia);
+
+        try {
+          await mediaRepository.save(newMedia);
+        } catch (e) {
+          if (!newMedia.tvdbId) {
+            throw e;
+          }
+
+          // a concurrent scan can claim the ID between the check above and this save
+          const owner = await mediaRepository.findOne({
+            where: { tvdbId: newMedia.tvdbId },
+          });
+
+          // an unowned ID means the save failed for another reason
+          if (!owner) {
+            throw e;
+          }
+
+          this.log(
+            `Dropped TVDB ID ${newMedia.tvdbId} for ${title} after a conflict on save`
+          );
+          newMedia.tvdbId = undefined;
+          await mediaRepository.save(newMedia);
+        }
+
         this.log(`Saved ${title}`);
       }
     });
@@ -744,6 +783,31 @@ class BaseScanner<T> {
     }
   }
 
+  // resetting the title would offer a request that the failed one blocks as a duplicate
+  protected hasFailedRequest(media: Media, is4k: boolean): boolean {
+    return (media.requests ?? []).some(
+      (request) =>
+        request.is4k === is4k && request.status === MediaRequestStatus.FAILED
+    );
+  }
+
+  protected failedRequestSeasons(
+    requests: MediaRequest[] | undefined,
+    is4k: boolean
+  ): Set<number> {
+    return new Set(
+      (requests ?? [])
+        .filter(
+          (request) =>
+            request.is4k === is4k &&
+            request.status === MediaRequestStatus.FAILED
+        )
+        .flatMap((request) =>
+          request.seasons.map((season) => season.seasonNumber)
+        )
+    );
+  }
+
   private async declineRequest(
     media: Media,
     request: MediaRequest,
@@ -812,8 +876,10 @@ class BaseScanner<T> {
         media.mediaType === MediaType.MOVIE &&
         media[statusField] === MediaStatus.PROCESSING
       ) {
-        media[statusField] = MediaStatus.UNKNOWN;
-        await mediaRepository.save(media);
+        if (!this.hasFailedRequest(media, is4k)) {
+          media[statusField] = MediaStatus.UNKNOWN;
+          await mediaRepository.save(media);
+        }
       } else if (media[statusField] !== MediaStatus.UNKNOWN) {
         // Something finished or deleted it mid-run; it is no longer ours to reset.
         continue;
@@ -843,12 +909,23 @@ class BaseScanner<T> {
       }
 
       const statusField = is4k ? 'status4k' : 'status';
+      const failedSeasons = this.failedRequestSeasons(
+        await requestRepository.find({
+          where: {
+            media: { id: mediaId },
+            is4k,
+            status: MediaRequestStatus.FAILED,
+          },
+        }),
+        is4k
+      );
       const abandoned = new Set<number>();
       let resetSeason = false;
 
       for (const season of media.seasons) {
         if (
           !seasonNumbers.has(season.seasonNumber) ||
+          failedSeasons.has(season.seasonNumber) ||
           !isAbandoned(media, is4k, season.seasonNumber)
         ) {
           continue;

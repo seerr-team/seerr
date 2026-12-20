@@ -15,6 +15,11 @@ import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
+import { Repository } from 'typeorm';
+
+type SaveMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
+
+const repositorySave = Repository.prototype.save as unknown as SaveMethod;
 
 mock.method(MediaRequest, 'sendNotification', async () => undefined);
 
@@ -44,6 +49,15 @@ class HarnessScanner extends BaseScanner<unknown> {
     return this.processShow(tmdbId, undefined, seasons, {
       title: 'Test Show',
     });
+  }
+
+  public createShow(tmdbId: number, tvdbId: number): Promise<void> {
+    return this.processShow(
+      tmdbId,
+      tvdbId,
+      [{ seasonNumber: 1, episodes: 10, episodes4k: 0, totalEpisodes: 10 }],
+      { title: 'Test Show' }
+    );
   }
 
   public scanAbandonedMovie(tmdbId: number): Promise<void> {
@@ -226,6 +240,20 @@ describe('BaseScanner', () => {
       assert.strictEqual(updated.status, MediaRequestStatus.APPROVED);
     });
 
+    it('keeps a season a failed request covers at resolve time', async () => {
+      const request = await seedInFlightShow(7007);
+      request.status = MediaRequestStatus.FAILED;
+      await getRepository(MediaRequest).save(request);
+
+      await new HarnessScanner(true).scanShow(7007, LIBRARY_HAS_NO_EPISODES);
+
+      const media = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 7007 },
+      });
+
+      assert.strictEqual(media.seasons[0].status, MediaStatus.PROCESSING);
+    });
+
     it('resets a movie in the loop for a scanner that has not opted in', async () => {
       const mediaRepository = getRepository(Media);
       const requestRepository = getRepository(MediaRequest);
@@ -268,6 +296,69 @@ describe('BaseScanner', () => {
 
       assert.strictEqual(afterResolve.status, MediaStatus.UNKNOWN);
       assert.strictEqual(updated.status, MediaRequestStatus.DECLINED);
+    });
+  });
+
+  describe('new show TVDB ID conflicts', () => {
+    it('keeps the TVDB ID when saving a new show fails for another reason', async (t) => {
+      let failed = false;
+      t.mock.method(
+        Repository.prototype as unknown as { save: SaveMethod },
+        'save',
+        function (this: unknown, ...args: unknown[]) {
+          if (!failed && args[0] instanceof Media && args[0].tmdbId === 7101) {
+            failed = true;
+            return Promise.reject(new Error('SQLITE_BUSY: database is locked'));
+          }
+
+          return repositorySave.apply(this, args);
+        }
+      );
+
+      await assert.rejects(new HarnessScanner().createShow(7101, 81101));
+
+      assert.strictEqual(
+        await getRepository(Media).findOne({ where: { tmdbId: 7101 } }),
+        null
+      );
+    });
+
+    it('drops the TVDB ID from a new show when another row claims it first', async (t) => {
+      let claimed = false;
+      t.mock.method(
+        Repository.prototype as unknown as { save: SaveMethod },
+        'save',
+        async function (this: unknown, ...args: unknown[]) {
+          if (!claimed && args[0] instanceof Media && args[0].tmdbId === 7102) {
+            claimed = true;
+            await repositorySave.call(
+              this,
+              new Media({
+                tmdbId: 7103,
+                tvdbId: 81102,
+                mediaType: MediaType.TV,
+                status: MediaStatus.UNKNOWN,
+                status4k: MediaStatus.UNKNOWN,
+              })
+            );
+          }
+
+          return repositorySave.apply(this, args);
+        }
+      );
+
+      await new HarnessScanner().createShow(7102, 81102);
+
+      const mediaRepository = getRepository(Media);
+      const created = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 7102 },
+      });
+      const owner = await mediaRepository.findOneOrFail({
+        where: { tvdbId: 81102 },
+      });
+
+      assert.strictEqual(created.tvdbId, null);
+      assert.strictEqual(owner.tmdbId, 7103);
     });
   });
 });
