@@ -1,4 +1,3 @@
-import type { TvShowProvider } from '@server/api/provider';
 import TheMovieDb from '@server/api/themoviedb';
 import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import type {
@@ -11,7 +10,7 @@ import logger from '@server/logger';
 
 export const getMetadataProvider = async (
   mediaType: 'movie' | 'tv' | 'anime'
-): Promise<TvShowProvider> => {
+): Promise<TheMovieDb | Tvdb> => {
   try {
     const settings = await getSettings();
 
@@ -45,7 +44,7 @@ export const getMetadataProvider = async (
 
 export const getTvMetadataProvider = async (
   tmdbTv: TmdbTvDetails
-): Promise<TvShowProvider> =>
+): Promise<TheMovieDb | Tvdb> =>
   getMetadataProvider(
     tmdbTv.keywords.results.some((keyword) => keyword.id === ANIME_KEYWORD_ID)
       ? 'anime'
@@ -54,10 +53,15 @@ export const getTvMetadataProvider = async (
 
 export const getProviderSeasons = async (
   tmdbTv: TmdbTvDetails
-): Promise<TmdbTvSeasonResult[]> => {
+): Promise<{ seasons: TmdbTvSeasonResult[]; tvdbNumbering: boolean }> => {
   const metadataProvider = await getTvMetadataProvider(tmdbTv);
 
-  return metadataProvider instanceof TheMovieDb
-    ? tmdbTv.seasons
-    : (await metadataProvider.getTvShow({ tvId: tmdbTv.id })).seasons;
+  if (metadataProvider instanceof TheMovieDb) {
+    return { seasons: tmdbTv.seasons, tvdbNumbering: false };
+  }
+
+  const { show, tvdbSeasons } =
+    await metadataProvider.getTvShowWithSeasonSource({ tvId: tmdbTv.id });
+
+  return { seasons: show.seasons, tvdbNumbering: tvdbSeasons };
 };

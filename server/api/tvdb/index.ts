@@ -29,6 +29,11 @@ interface TvdbConfig {
   cachePrefix: AvailableCacheIds;
 }
 
+interface TvShowWithSeasonSource {
+  show: TmdbTvDetails;
+  tvdbSeasons: boolean;
+}
+
 const DEFAULT_CONFIG: TvdbConfig = {
   baseUrl: 'https://api4.thetvdb.com/v4',
   maxRequestsPerSecond: 50,
@@ -156,7 +161,9 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
         const validTvdbId = await this.getTvdbIdFromTmdb(tmdbTvShow);
 
         if (this.isValidTvdbId(validTvdbId)) {
-          return this.enrichTmdbShowWithTvdbData(tmdbTvShow, validTvdbId);
+          return (
+            await this.enrichTmdbShowWithTvdbData(tmdbTvShow, validTvdbId)
+          ).show;
         }
 
         return tmdbTvShow;
@@ -169,13 +176,20 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
     }
   }
 
-  public async getTvShow({
+  public async getTvShow(args: {
+    tvId: number;
+    language?: string;
+  }): Promise<TmdbTvDetails> {
+    return (await this.getTvShowWithSeasonSource(args)).show;
+  }
+
+  public async getTvShowWithSeasonSource({
     tvId,
     language,
   }: {
     tvId: number;
     language?: string;
-  }): Promise<TmdbTvDetails> {
+  }): Promise<TvShowWithSeasonSource> {
     try {
       const tmdbTvShow = await this.tmdb.getTvShow({ tvId, language });
 
@@ -188,16 +202,19 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
           return await this.enrichTmdbShowWithTvdbData(tmdbTvShow, tvdbId);
         }
 
-        return tmdbTvShow;
+        return { show: tmdbTvShow, tvdbSeasons: false };
       } catch (error) {
         logger.error(
           `[TVDB] Failed to fetch TV show details: ${error.message}`
         );
-        return tmdbTvShow;
+        return { show: tmdbTvShow, tvdbSeasons: false };
       }
     } catch (error) {
       this.handleError('Failed to fetch TV show details', error);
-      return this.tmdb.getTvShow({ tvId, language });
+      return {
+        show: await this.tmdb.getTvShow({ tvId, language }),
+        tvdbSeasons: false,
+      };
     }
   }
 
@@ -341,7 +358,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
   private async enrichTmdbShowWithTvdbData(
     tmdbTvShow: TmdbTvDetails,
     tvdbId: ValidTvdbId
-  ): Promise<TmdbTvDetails> {
+  ): Promise<TvShowWithSeasonSource> {
     const show = {
       ...tmdbTvShow,
       external_ids: { ...tmdbTvShow.external_ids, tvdb_id: tvdbId },
@@ -359,15 +376,15 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
         (!tmdbTvShow.external_ids?.tvdb_id &&
           seasons.every((season) => season.episode_count === 0))
       ) {
-        return show;
+        return { show, tvdbSeasons: false };
       }
 
-      return { ...show, seasons };
+      return { show: { ...show, seasons }, tvdbSeasons: true };
     } catch (error) {
       logger.error(
         `Failed to enrich TMDB show with TVDB data: ${error.message}`
       );
-      return show;
+      return { show, tvdbSeasons: false };
     }
   }
 
