@@ -299,6 +299,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       entity.status === MediaRequestStatus.APPROVED &&
       entity.type === MediaType.MOVIE
     ) {
+      let tmdbLoaded = false;
+
       try {
         const mediaRepository = manager.getRepository(Media);
         const settings = getSettings();
@@ -426,6 +428,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           url: RadarrAPI.buildUrl(radarrSettings, '/api/v3'),
         });
         const movie = await tmdb.getMovie({ movieId: entity.media.tmdbId });
+        tmdbLoaded = true;
 
         if (radarrSettings.tagRequests) {
           const radarrTags = await radarr.getTags();
@@ -569,9 +572,10 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
-          entity.failureReason = isUnreachable(e)
-            ? MediaRequestFailureReason.SERVICE_UNREACHABLE
-            : MediaRequestFailureReason.DISPATCH_FAILED;
+          entity.failureReason =
+            tmdbLoaded && isUnreachable(e)
+              ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+              : MediaRequestFailureReason.DISPATCH_FAILED;
           await requestRepository.save(entity);
 
           logger.warn(
@@ -742,6 +746,8 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       entity.status === MediaRequestStatus.APPROVED &&
       entity.type === MediaType.TV
     ) {
+      let tmdbLoaded = false;
+
       try {
         const mediaRepository = manager.getRepository(Media);
         const settings = getSettings();
@@ -812,6 +818,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           url: SonarrAPI.buildUrl(sonarrSettings, '/api/v3'),
         });
         const series = await tmdb.getTvShow({ tvId: media.tmdbId });
+        tmdbLoaded = true;
 
         let tvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
         let foundTvdbId: number | undefined;
@@ -1135,9 +1142,10 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
 
         if (media) {
           entity.status = MediaRequestStatus.FAILED;
-          entity.failureReason = isUnreachable(e)
-            ? MediaRequestFailureReason.SERVICE_UNREACHABLE
-            : MediaRequestFailureReason.DISPATCH_FAILED;
+          entity.failureReason =
+            tmdbLoaded && isUnreachable(e)
+              ? MediaRequestFailureReason.SERVICE_UNREACHABLE
+              : MediaRequestFailureReason.DISPATCH_FAILED;
           await requestRepository.save(entity);
 
           logger.warn(
