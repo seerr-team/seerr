@@ -73,6 +73,17 @@ const globalMessages = defineMessages('i18n', {
   removefromBlocklist: 'Remove from Blocklist',
   specials: 'Specials',
   notificationLocale: 'Notification Language',
+  findlisting: 'Find Listing',
+  failurereasonunreachable: 'Could not connect to {serviceName}.',
+  failurereasondispatch:
+    'Could not complete the request through {serviceName}.',
+  failurereasontvdbid: 'This series could not be identified on TheTVDB.',
+  failurereasonseasonunverified:
+    'The season numbering could not be checked against TheTVDB.',
+  failurereasonseasonmismatch:
+    'This listing numbers its seasons differently than TheTVDB.',
+  failurereasonservernotfound:
+    'The {serviceName} server for this request no longer exists.',
 });
 
 export default globalMessages;
