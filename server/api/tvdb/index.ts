@@ -221,12 +221,19 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
           return await this.tmdb.getTvSeason({ tvId, seasonNumber, language });
         }
 
-        return await this.getTvdbSeasonData(
+        const season = await this.getTvdbSeasonData(
           tvdbId,
           seasonNumber,
           tvId,
           language
         );
+
+        // a show matched only through TheTVDB's search keeps TMDB's season when TheTVDB has none
+        if (season.episodes.length === 0 && !tmdbTvShow.external_ids?.tvdb_id) {
+          return await this.tmdb.getTvSeason({ tvId, seasonNumber, language });
+        }
+
+        return season;
       } catch (error) {
         logger.error(
           `[TVDB] Failed to fetch TV season details: ${error.message}`
@@ -314,7 +321,12 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       const tvdbData = await this.fetchTvdbShowData(tvdbId);
       const seasons = this.processSeasons(tvdbData);
 
-      if (!seasons.length) {
+      // a search-matched show keeps TMDB's seasons when TheTVDB has no episodes
+      if (
+        !seasons.length ||
+        (!tmdbTvShow.external_ids?.tvdb_id &&
+          seasons.every((season) => season.episode_count === 0))
+      ) {
         return show;
       }
 
@@ -399,7 +411,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
 
     if (!tvdbData) {
       logger.error(`Failed to fetch TVDB data for ID: ${tvdbId}`);
-      return this.createEmptySeasonResponse(tvId);
+      return this.createEmptySeasonResponse(tvdbId, seasonNumber);
     }
 
     // get season id
@@ -414,7 +426,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       logger.error(
         `Failed to find season ${seasonNumber} for TVDB ID: ${tvdbId}`
       );
-      return this.createEmptySeasonResponse(tvId);
+      return this.createEmptySeasonResponse(tvdbId, seasonNumber);
     }
 
     const wantedTranslation = convertTmdbLanguageToTvdbWithFallback(
@@ -458,7 +470,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       logger.error(
         `Failed to find season ${seasonNumber} for TVDB ID: ${tvdbId}`
       );
-      return this.createEmptySeasonResponse(tvId);
+      return this.createEmptySeasonResponse(tvdbId, seasonNumber);
     }
 
     const allEpisodes = [] as TvdbEpisode[];
@@ -526,7 +538,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       overview: '',
       id: season.id,
       air_date: season.firstAired,
-      season_number: episodes.length,
+      season_number: seasonNumber,
     };
   }
 
@@ -540,7 +552,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       logger.error(
         `Failed to find season ${seasonNumber} for TVDB ID: ${tvdbId}`
       );
-      return this.createEmptySeasonResponse(tvId);
+      return this.createEmptySeasonResponse(tvdbId, seasonNumber);
     }
 
     const resp = await this.get<TvdbBaseResponse<TvdbSeasonDetails>>(
@@ -563,7 +575,7 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       overview: '',
       id: seasons.id,
       air_date: seasons.firstAired,
-      season_number: episodes.length,
+      season_number: seasonNumber,
     };
   }
 
@@ -587,6 +599,12 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
     index: number,
     tvId: number
   ): TmdbTvEpisodeResult {
+    const artworks = 'https://artworks.thetvdb.com';
+    const still =
+      episode.image && URL.canParse(episode.image, artworks)
+        ? new URL(episode.image, artworks)
+        : null;
+
     return {
       id: episode.id,
       air_date: episode.aired,
@@ -596,24 +614,24 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
       season_number: episode.seasonNumber,
       production_code: '',
       show_id: tvId,
-      still_path:
-        episode.image && !episode.image.startsWith('https://')
-          ? 'https://artworks.thetvdb.com' + episode.image
-          : '',
+      still_path: still?.origin === artworks ? still.href : '',
       vote_average: 1,
       vote_count: 1,
     };
   }
 
-  private createEmptySeasonResponse(tvId: number): TmdbSeasonWithEpisodes {
+  private createEmptySeasonResponse(
+    tvdbId: number,
+    seasonNumber: number
+  ): TmdbSeasonWithEpisodes {
     return {
       episodes: [],
-      external_ids: { tvdb_id: tvId },
+      external_ids: { tvdb_id: tvdbId },
       name: '',
       overview: '',
       id: 0,
       air_date: '',
-      season_number: 0,
+      season_number: seasonNumber,
     };
   }
 
