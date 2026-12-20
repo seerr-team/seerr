@@ -282,6 +282,7 @@ describe('MediaRequest.request', () => {
       id: request.id,
     });
     assert.strictEqual(stored.tvdbNumbering, true);
+    assert.strictEqual(stored.numberingTvdbId, 184871);
   });
 
   it("records TMDB numbering when TheTVDB falls back to TMDB's seasons", async (t) => {

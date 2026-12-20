@@ -1,11 +1,13 @@
 import type { JellyfinLibraryItem } from '@server/api/jellyfin';
 import JellyfinAPI from '@server/api/jellyfin';
+import { getMetadataProvider } from '@server/api/metadata';
 import type { PlexMetadata } from '@server/api/plexapi';
 import PlexAPI from '@server/api/plexapi';
 import RadarrAPI, { type RadarrMovie } from '@server/api/servarr/radarr';
 import type { SonarrSeason, SonarrSeries } from '@server/api/servarr/sonarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TheMovieDb from '@server/api/themoviedb';
+import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
@@ -18,9 +20,10 @@ import MediaRequest from '@server/entity/MediaRequest';
 import type Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
-import { getSettings } from '@server/lib/settings';
+import { MetadataProviderType, getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { getHostname } from '@server/utils/getHostname';
+import { appliesSeasonMappings } from '@server/utils/seasonHelpers';
 
 class AvailabilitySync {
   public running = false;
@@ -41,6 +44,7 @@ class AvailabilitySync {
   private jellyfinEpisodeExistsCache: Record<string, boolean>;
 
   private sonarrSeasonsCache: Record<string, SonarrSeason[]>;
+  private tvdbNumberedMedia: Set<number>;
   private radarrServers: RadarrSettings[];
   private sonarrServers: SonarrSettings[];
   private enable4kMovie: boolean;
@@ -59,6 +63,7 @@ class AvailabilitySync {
     this.jellyfinSeasonsCache = {};
     this.jellyfinEpisodeExistsCache = {};
     this.sonarrSeasonsCache = {};
+    this.tvdbNumberedMedia = new Set();
     this.radarrServers = settings.radarr;
     this.sonarrServers = settings.sonarr;
     this.enable4kMovie = this.radarrServers.some((server) => server.is4k);
@@ -246,6 +251,76 @@ class AvailabilitySync {
           let showExists = false;
           let showExists4k = false;
 
+          // We need to fetch from TMDB to get the episode count for each season
+          let tvShow: TmdbTvScanDetails | TmdbTvDetails | undefined;
+          try {
+            if (media.tmdbId) {
+              tvShow = await this.tmdb.getTvShowForScan({
+                tvId: Number(media.tmdbId),
+              });
+            } else if (media.tvdbId) {
+              tvShow = await this.tmdb.getShowByTvdbIdForScan({
+                tvdbId: Number(media.tvdbId),
+              });
+            }
+          } catch (e) {
+            logger.debug(
+              `Failed to fetch TMDB data for show [TMDB ID ${media.tmdbId}]. Skipping season enrichment.`,
+              { label: 'AvailabilitySync', errorMessage: e.message }
+            );
+          }
+
+          if (
+            media.seasons.some(
+              (season) => season.dispatchedSeasonNumber != null
+            )
+          ) {
+            try {
+              if (!tvShow) {
+                throw new Error(
+                  'No TMDB details for a show with a season mapping'
+                );
+              }
+
+              const providerType = tvShow.keywords.results.some(
+                (keyword) => keyword.id === ANIME_KEYWORD_ID
+              )
+                ? 'anime'
+                : 'tv';
+              const metadataProvider = await getMetadataProvider(providerType);
+              const { show, tvdbSeasons } =
+                metadataProvider instanceof TheMovieDb
+                  ? {
+                      show: tvShow,
+                      // getMetadataProvider falls back to TheMovieDb when TheTVDB can't be reached
+                      tvdbSeasons:
+                        getSettings().metadataSettings[providerType] ===
+                        MetadataProviderType.TVDB
+                          ? null
+                          : false,
+                    }
+                  : await metadataProvider.getTvShowWithSeasonSource({
+                      tvId: tvShow.id,
+                    });
+
+              if (tvdbSeasons === null) {
+                throw new Error(
+                  'No TheTVDB season numbering for a show with a season mapping'
+                );
+              }
+
+              if (!appliesSeasonMappings(tvdbSeasons, show, media.tvdbId)) {
+                this.tvdbNumberedMedia.add(media.id);
+              }
+            } catch (e) {
+              logger.debug(
+                `Failed to read the season numbering for show [TMDB ID ${media.tmdbId}]. Skipping.`,
+                { label: 'AvailabilitySync', errorMessage: e.message }
+              );
+              continue;
+            }
+          }
+
           //plex
           let existsInPlex = false;
           let existsInPlex4k = false;
@@ -391,25 +466,6 @@ class AvailabilitySync {
               ...jellyfinSeasonsMap4k,
               ...sonarrSeasonsMap4k,
             ]);
-          }
-
-          // We need to fetch from TMDB to get the episode count for each season
-          let tvShow: TmdbTvScanDetails | TmdbTvDetails | undefined;
-          try {
-            if (media.tmdbId) {
-              tvShow = await this.tmdb.getTvShowForScan({
-                tvId: Number(media.tmdbId),
-              });
-            } else if (media.tvdbId) {
-              tvShow = await this.tmdb.getShowByTvdbIdForScan({
-                tvdbId: Number(media.tvdbId),
-              });
-            }
-          } catch (e) {
-            logger.debug(
-              `Failed to fetch TMDB data for show [TMDB ID ${media.tmdbId}]. Skipping season enrichment.`,
-              { label: 'AvailabilitySync', errorMessage: e.message }
-            );
           }
 
           if (tvShow) {
@@ -856,6 +912,12 @@ class AvailabilitySync {
     return { existsInSonarr, seasonsMap };
   }
 
+  private checkedSeasonNumber(media: Media, season: Season): number {
+    return this.tvdbNumberedMedia.has(media.id)
+      ? season.seasonNumber
+      : (season.dispatchedSeasonNumber ?? season.seasonNumber);
+  }
+
   private async seasonExistsInSonarr(
     media: Media,
     season: Season,
@@ -883,7 +945,7 @@ class AvailabilitySync {
 
       const seasonIsAvailable = sonarrSeasons?.find(
         ({ seasonNumber, statistics }) =>
-          season.seasonNumber === seasonNumber &&
+          this.checkedSeasonNumber(media, season) === seasonNumber &&
           statistics?.episodeFileCount &&
           statistics?.episodeFileCount > 0
       );
@@ -1167,7 +1229,8 @@ class AvailabilitySync {
       }
 
       const seasonMeta = this.plexSeasonsCache[ratingKey]?.find(
-        (plexSeason) => plexSeason.index === season.seasonNumber
+        (plexSeason) =>
+          plexSeason.index === this.checkedSeasonNumber(media, season)
       );
 
       if (!seasonMeta) {
@@ -1330,7 +1393,8 @@ class AvailabilitySync {
     }
 
     const seasonMeta = jellyfinSeasons?.find(
-      (jellyfinSeason) => jellyfinSeason.IndexNumber === season.seasonNumber
+      (jellyfinSeason) =>
+        jellyfinSeason.IndexNumber === this.checkedSeasonNumber(media, season)
     );
 
     if (seasonMeta) {
