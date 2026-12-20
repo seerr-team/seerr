@@ -16,16 +16,19 @@ import {
   MediaType,
 } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
-import { getRepository } from '@server/datasource';
+import db, { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import MediaRequest from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import availabilitySync from '@server/lib/availabilitySync';
+import notificationManager from '@server/lib/notifications';
+import { importHistory } from '@server/lib/ombi/import';
 import { plexFullScanner } from '@server/lib/scanners/plex';
 import type { Library, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
 import assert from 'node:assert/strict';
@@ -653,6 +656,70 @@ describe('Plex Scanner', () => {
 
       return { rkA, rkB };
     }
+
+    it('updates library availability without reactivating imported Ombi history', async (t) => {
+      const tmdbId = 9040;
+      mockTwoStandardLibraries(tmdbId);
+      configurePlexLibraries([libA, libB]);
+      const notify = t.mock.method(
+        notificationManager,
+        'sendNotification',
+        () => undefined
+      );
+      const sonarr = t.mock.method(
+        MediaRequestSubscriber.prototype,
+        'sendToSonarr',
+        async () => false
+      );
+      const radarr = t.mock.method(
+        MediaRequestSubscriber.prototype,
+        'sendToRadarr',
+        async () => false
+      );
+      const source = [
+        {
+          kind: 'user',
+          id: 'local',
+          name: 'Taylor',
+          provider: 1,
+          providerId: null,
+        },
+        {
+          kind: 'tv',
+          id: 1,
+          user: 'local',
+          title: 'Split Show',
+          tmdb: tmdbId,
+          tvdb: null,
+          imdb: null,
+          date: '2022-01-02T03:04:05Z',
+          approved: 1,
+          available: 0,
+          denied: null,
+        },
+        { kind: 'season', child: 1, number: 1, episodes: 10, requested: 1 },
+        { kind: 'end', users: 1, movies: 0, tv: 1, seasons: 1 },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join('\n');
+      const mapping = { users: { local: 2 } };
+      const preview = await importHistory(db, source, mapping);
+      assert.equal(preview.eligible, 1);
+      await importHistory(db, source, mapping, preview.digest);
+      const before = await db.query('SELECT * FROM media_request');
+      const seasons = await db.query('SELECT * FROM season_request');
+      assert.equal(before[0].status, MediaRequestStatus.COMPLETED);
+      assert.equal(seasons.length, 1);
+      await runWithMockTimers(() => plexFullScanner.run());
+      await availabilitySync.run();
+      await assertSeasonsAvailable(tmdbId, 4);
+      assert.deepEqual(await db.query('SELECT * FROM media_request'), before);
+      assert.deepEqual(await db.query('SELECT * FROM season_request'), seasons);
+      assert.equal((await importHistory(db, source, mapping)).eligible, 0);
+      assert.equal(notify.mock.callCount(), 0);
+      assert.equal(sonarr.mock.callCount(), 0);
+      assert.equal(radarr.mock.callCount(), 0);
+    });
 
     for (const order of [
       [split1080p, split4k],
