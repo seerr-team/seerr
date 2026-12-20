@@ -1519,7 +1519,7 @@ describe('POST /request/:requestId/approve, season missing from Sonarr', () => {
     const res = await admin.post(`/request/${mediaRequest.id}/retry`);
 
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual(sentSeasons, [[1, 2]]);
+    assert.deepStrictEqual(sentSeasons, [[2]]);
 
     const retried = await getRepository(MediaRequest).findOneOrFail({
       where: { id: mediaRequest.id },
@@ -1631,6 +1631,80 @@ describe('POST /request/:requestId/retry', () => {
 
     const persisted = await repo.findOneOrFail({ where: { id: failed.id } });
     assert.strictEqual(persisted.status, MediaRequestStatus.APPROVED);
+  });
+
+  it('keeps a completed season completed when a failed request is retried', async () => {
+    const repo = getRepository(MediaRequest);
+    const requestedBy = await seedUser('demo@seerr.dev');
+    const media = await seedMediaSeasons(67890, [
+      { seasonNumber: 1, status: MediaStatus.DELETED },
+      { seasonNumber: 2, status: MediaStatus.PARTIALLY_AVAILABLE },
+    ]);
+    const failed = await repo.save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.FAILED,
+        media,
+        requestedBy,
+        is4k: false,
+        seasons: [
+          new SeasonRequest({
+            seasonNumber: 1,
+            status: MediaRequestStatus.COMPLETED,
+          }),
+          new SeasonRequest({
+            seasonNumber: 2,
+            status: MediaRequestStatus.APPROVED,
+          }),
+        ],
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    const res = await admin.post(`/request/${failed.id}/retry`);
+
+    assert.strictEqual(res.status, 200);
+
+    const persisted = await repo.findOneOrFail({ where: { id: failed.id } });
+    assert.deepStrictEqual(
+      persisted.seasons
+        .sort((a, b) => a.seasonNumber - b.seasonNumber)
+        .map((s) => s.status),
+      [MediaRequestStatus.COMPLETED, MediaRequestStatus.APPROVED]
+    );
+  });
+
+  it('completes a failed request on retry when all its seasons are completed', async () => {
+    const repo = getRepository(MediaRequest);
+    const requestedBy = await seedUser('demo@seerr.dev');
+    const media = await seedMediaSeasons(67890, [
+      { seasonNumber: 1, status: MediaStatus.PARTIALLY_AVAILABLE },
+      { seasonNumber: 2, status: MediaStatus.AVAILABLE },
+    ]);
+    const failed = await repo.save(
+      new MediaRequest({
+        type: MediaType.TV,
+        status: MediaRequestStatus.FAILED,
+        media,
+        requestedBy,
+        is4k: false,
+        seasons: [1, 2].map(
+          (seasonNumber) =>
+            new SeasonRequest({
+              seasonNumber,
+              status: MediaRequestStatus.COMPLETED,
+            })
+        ),
+      })
+    );
+    const admin = await loginAs('admin@seerr.dev', 'test1234');
+
+    const res = await admin.post(`/request/${failed.id}/retry`);
+
+    assert.strictEqual(res.status, 200);
+
+    const persisted = await repo.findOneOrFail({ where: { id: failed.id } });
+    assert.strictEqual(persisted.status, MediaRequestStatus.COMPLETED);
   });
 });
 
