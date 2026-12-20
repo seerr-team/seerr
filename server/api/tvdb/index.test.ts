@@ -60,6 +60,46 @@ describe('Tvdb TMDB fallback', () => {
       tmdbSeason
     );
   });
+
+  it('keeps the TMDB seasons when TheTVDB has no episodes for a show TMDB has no TVDB ID for', async () => {
+    const get = stubApi({
+      '/search/remoteid/87012': { data: [seriesResult(184871)] },
+      '/series/184871/extended': gbboExtended,
+      '/series/184871/extended?meta=episodes&short=true': {
+        data: {
+          id: 184871,
+          seasons: [{ number: 2, type: { type: 'official' } }],
+          episodes: [],
+        },
+      },
+    });
+
+    const tvdb = new Tvdb();
+    const tmdb = (tvdb as unknown as { tmdb: TheMovieDb }).tmdb;
+
+    mock.method(tmdb, 'getTvShow', async () => ({
+      ...tmdbShow,
+      external_ids: {},
+    }));
+    mock.method(tmdb, 'getTvSeason', async () => tmdbSeason);
+
+    const show = await tvdb.getTvShow({ tvId: 87012 });
+
+    assert.strictEqual(show.seasons, tmdbShow.seasons);
+    assert.strictEqual(show.external_ids.tvdb_id, 184871);
+    assert.strictEqual(
+      await tvdb.getTvSeason({ tvId: 87012, seasonNumber: 1 }),
+      tmdbSeason
+    );
+    assert.strictEqual(
+      get.calls.filter(
+        (call) =>
+          call.arguments[0] ===
+          '/series/184871/extended?meta=episodes&short=true'
+      ).length,
+      2
+    );
+  });
 });
 
 const gbboExtended = {
@@ -78,11 +118,14 @@ function seriesResult(id: number, name = 'Series') {
   return { series: { id, name } };
 }
 
+// refreshToken reads the expiry from the token's payload on every call after login
+const testToken = `x.${Buffer.from(JSON.stringify({ exp: 4102444800 })).toString('base64url')}.x`;
+
 function stubApi(routes: Record<string, unknown>) {
   mock.method(
     ExternalAPI.prototype as unknown as { post: ApiMethod },
     'post',
-    async () => ({ data: { token: 'test-token' } })
+    async () => ({ data: { token: testToken } })
   );
 
   return mock.method(
