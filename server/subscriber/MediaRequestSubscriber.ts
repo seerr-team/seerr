@@ -290,20 +290,12 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           entity.is4k,
           entity.serverId
         );
-        const useRequestOverrides = !fellBack;
 
         if (fellBack) {
-          logger.warn(
-            `Request server ID ${entity.serverId} is not a configured ${
-              entity.is4k ? '4K' : 'non-4K'
-            } Radarr server, falling back to the default server`,
-            {
-              label: 'Media Request',
-              requestId: entity.id,
-              mediaId: entity.media.id,
-            }
-          );
-        } else if (radarrSettings && !radarrSettings.isDefault) {
+          return await this.handleUnresolvedServer(entity, manager, 'Radarr');
+        }
+
+        if (radarrSettings && !radarrSettings.isDefault) {
           logger.info(
             `Request has an override server: ${radarrSettings.name}`,
             {
@@ -328,7 +320,6 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         let tags = defaults.tags;
 
         if (
-          useRequestOverrides &&
           entity.rootFolder &&
           entity.rootFolder !== '' &&
           entity.rootFolder !== radarrSettings.activeDirectory
@@ -342,7 +333,6 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         }
 
         if (
-          useRequestOverrides &&
           entity.profileId &&
           entity.profileId !== radarrSettings.activeProfileId
         ) {
@@ -357,11 +347,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           );
         }
 
-        if (
-          useRequestOverrides &&
-          entity.tags &&
-          !isEqual(entity.tags, radarrSettings.tags)
-        ) {
+        if (entity.tags && !isEqual(entity.tags, radarrSettings.tags)) {
           tags = entity.tags;
           logger.info(`Request has override tags`, {
             label: 'Media Request',
@@ -588,20 +574,12 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           entity.is4k,
           entity.serverId
         );
-        const useRequestOverrides = !fellBack;
 
         if (fellBack) {
-          logger.warn(
-            `Request server ID ${entity.serverId} is not a configured ${
-              entity.is4k ? '4K' : 'non-4K'
-            } Sonarr server, falling back to the default server`,
-            {
-              label: 'Media Request',
-              requestId: entity.id,
-              mediaId: entity.media.id,
-            }
-          );
-        } else if (sonarrSettings && !sonarrSettings.isDefault) {
+          return await this.handleUnresolvedServer(entity, manager, 'Sonarr');
+        }
+
+        if (sonarrSettings && !sonarrSettings.isDefault) {
           logger.info(
             `Request has an override server: ${sonarrSettings.name}`,
             {
@@ -693,7 +671,6 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         let tags = defaults.tags;
 
         if (
-          useRequestOverrides &&
           entity.rootFolder &&
           entity.rootFolder !== '' &&
           entity.rootFolder !== rootFolder
@@ -706,11 +683,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           });
         }
 
-        if (
-          useRequestOverrides &&
-          entity.profileId &&
-          entity.profileId !== qualityProfile
-        ) {
+        if (entity.profileId && entity.profileId !== qualityProfile) {
           qualityProfile = entity.profileId;
           logger.info(
             `Request has an override quality profile ID: ${qualityProfile}`,
@@ -723,7 +696,6 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
         }
 
         if (
-          useRequestOverrides &&
           entity.languageProfileId &&
           entity.languageProfileId !== languageProfile
         ) {
@@ -738,7 +710,7 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
           );
         }
 
-        if (useRequestOverrides && entity.tags && !isEqual(entity.tags, tags)) {
+        if (entity.tags && !isEqual(entity.tags, tags)) {
           tags = entity.tags;
           logger.info(`Request has override tags`, {
             label: 'Media Request',
