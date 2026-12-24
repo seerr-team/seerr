@@ -862,10 +862,17 @@ describe('Plex Scanner', () => {
       getSettings().main.ignoredPathPatterns = [];
     });
 
-    async function scanMovie(tmdbId: number, media: PlexLibraryItem['Media']) {
+    async function scanMovie(
+      tmdbId: number,
+      media: PlexLibraryItem['Media'],
+      { enable4k = false } = {}
+    ) {
       configurePlexLibraries([
         { id: 'lib-movies', name: 'Movies', enabled: true, type: 'movie' },
       ]);
+      if (enable4k) {
+        getSettings().radarr = [{ is4k: true } as RadarrSettings];
+      }
       getLibrariesImpl = async () => [
         {
           key: 'lib-movies',
@@ -916,6 +923,31 @@ describe('Plex Scanner', () => {
       ]);
 
       assert.strictEqual(scanned, null);
+    });
+
+    it('only counts the kept version of a movie whose 4K file is ignored', async () => {
+      getSettings().main.ignoredPathPatterns = ['placeholders/'];
+
+      const fakeMedia = fakePlexEpisodes('mixed-movie', 1, 1920)[0].Media[0];
+      const scanned = await scanMovie(
+        7106,
+        [
+          {
+            ...fakeMedia,
+            videoResolution: '1080',
+            Part: [{ file: '/movies/Test Movie/Test Movie.mkv' }],
+          },
+          {
+            ...fakeMedia,
+            videoResolution: '4k',
+            Part: [{ file: '/movies/placeholders/Test Movie.mkv' }],
+          },
+        ],
+        { enable4k: true }
+      );
+
+      assert.strictEqual(scanned?.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(scanned?.status4k, MediaStatus.UNKNOWN);
     });
 
     const ignoredEpisodeMedia = {
