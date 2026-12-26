@@ -35,14 +35,14 @@ jobs:
               persist-credentials: false
 
           - name: Set up Helm
-            uses: azure/setup-helm@v5.0.1
+            uses: azure/setup-helm@v5.1.0
 
           - name: Set up chart-testing
             uses: helm/chart-testing-action@v2.9.0
 
       - parallel:
           - name: Ensure documentation is updated
-            uses: docker://jnorwood/helm-docs:v1.14.2@sha256:7e562b49ab6b1dbc50c3da8f2dd6ffa8a5c6bba327b1c6335cc15ce29267979c
+            uses: docker://jnorwood/helm-docs:v1.16.1@sha256:2a582075b544e7cd3aa4d8aed78d3bd206b2e547ec5cb9c66ffb4cbde75f0525
 
           - name: Run chart-testing (list-changed)
             id: list-changed
