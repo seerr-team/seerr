@@ -186,7 +186,9 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
 
         return tmdbTvShow;
       } catch (error) {
-        this.handleError('Failed to fetch TV show details', error);
+        logger.error(
+          `[TVDB] Failed to fetch TV show details: ${error.message}`
+        );
         return tmdbTvShow;
       }
     } catch (error) {
@@ -223,7 +225,9 @@ class Tvdb extends ExternalAPI implements TvShowProvider {
           language
         );
       } catch (error) {
-        this.handleError('Failed to fetch TV season details', error);
+        logger.error(
+          `[TVDB] Failed to fetch TV season details: ${error.message}`
+        );
         return await this.tmdb.getTvSeason({ tvId, seasonNumber, language });
       }
     } catch (error) {

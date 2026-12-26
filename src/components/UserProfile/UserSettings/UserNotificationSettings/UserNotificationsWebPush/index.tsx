@@ -254,6 +254,7 @@ const UserWebPushSettings = () => {
                 pushbulletAccessToken: data?.pushbulletAccessToken,
                 pushoverApplicationToken: data?.pushoverApplicationToken,
                 pushoverUserKey: data?.pushoverUserKey,
+                pushoverSound: data?.pushoverSound,
                 telegramChatId: data?.telegramChatId,
                 telegramSendSilently: data?.telegramSendSilently,
                 notificationTypes: {

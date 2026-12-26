@@ -1,5 +1,11 @@
+import { getProviderSeasons } from '@server/api/metadata';
 import RadarrAPI from '@server/api/servarr/radarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
+import TheMovieDb from '@server/api/themoviedb';
+import type {
+  TmdbMovieDetails,
+  TmdbTvDetails,
+} from '@server/api/themoviedb/interfaces';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -21,7 +27,13 @@ import type {
   MediaRequestBody,
   RequestResultsResponse,
 } from '@server/interfaces/api/requestInterfaces';
+import overrideRules from '@server/lib/overrideRules';
 import { Permission } from '@server/lib/permissions';
+import type { RequestOverrideValues } from '@server/lib/serviceDefaults';
+import {
+  isAnimeMedia,
+  stripDefaultOverrides,
+} from '@server/lib/serviceDefaults';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
@@ -467,6 +479,46 @@ requestRoutes.get('/:requestId', async (req, res, next) => {
   }
 });
 
+const editedOverrides = async (
+  request: MediaRequest,
+  body: MediaRequestBody,
+  requestUser: User,
+  tmdbMedia: TmdbMovieDetails | TmdbTvDetails | undefined
+): Promise<RequestOverrideValues> => {
+  const overrides = {
+    rootFolder: body.rootFolder,
+    profileId: body.profileId,
+    languageProfileId: body.languageProfileId,
+    tags: body.tags,
+  };
+
+  // Without the media the anime defaults and rule coverage are unknown, so store as sent
+  if (!tmdbMedia) {
+    return overrides;
+  }
+
+  const serviceId =
+    body.serverId === undefined ? request.serverId : body.serverId;
+
+  const { covered } = await overrideRules({
+    mediaType: request.type,
+    is4k: request.is4k,
+    tmdbMedia,
+    requestUser,
+    tags: body.tags,
+    serviceId,
+  });
+
+  return stripDefaultOverrides({
+    mediaType: request.type,
+    is4k: request.is4k,
+    serviceId,
+    isAnime: isAnimeMedia(tmdbMedia),
+    overrides,
+    covered,
+  });
+};
+
 requestRoutes.put<{ requestId: string }>(
   '/:requestId',
   async (req, res, next) => {
@@ -530,6 +582,56 @@ requestRoutes.put<{ requestId: string }>(
         // quota, so it is charged in full rather than as a delta
         const ownerChanging = requestUser.id !== previousOwnerId;
 
+        const requestedSeasons: number[] = req.body.seasons ?? [];
+
+        if (request.type === MediaType.TV && requestedSeasons.length === 0) {
+          return next({
+            status: 400,
+            message:
+              'Missing seasons. If you want to cancel a series request, use the DELETE method.',
+          });
+        }
+
+        const currentSeasons = request.seasons.map((s) => s.seasonNumber);
+        const addedSeasons =
+          request.type === MediaType.TV
+            ? requestedSeasons.filter((sn) => !currentSeasons.includes(sn))
+            : [];
+        const editsOverrides =
+          request.type === MediaType.MOVIE ||
+          req.user?.hasPermission(
+            [Permission.MANAGE_REQUESTS, Permission.REQUEST_ADVANCED],
+            { type: 'or' }
+          );
+
+        let tmdbMedia: TmdbMovieDetails | TmdbTvDetails | undefined;
+        let addableSeasons: number[] = [];
+
+        // Looked up before the user lock so a slow TMDB response can't hold it
+        try {
+          const tmdb = new TheMovieDb();
+          if (request.type === MediaType.MOVIE) {
+            tmdbMedia = await tmdb.getMovie({ movieId: request.media.tmdbId });
+          } else if (editsOverrides || addedSeasons.length > 0) {
+            const show = await tmdb.getTvShow({ tvId: request.media.tmdbId });
+            tmdbMedia = show;
+            if (addedSeasons.length > 0) {
+              addableSeasons = MediaRequest.filterSeasonsWithEpisodes(
+                addedSeasons,
+                await getProviderSeasons(show)
+              );
+            }
+          }
+        } catch (e) {
+          if (addedSeasons.length > 0) {
+            throw e;
+          }
+        }
+
+        const overrides = editsOverrides
+          ? await editedOverrides(request, req.body, requestUser, tmdbMedia)
+          : undefined;
+
         return requestLock.dispatch(userKey(requestUser.id), async () => {
           if (request.type === MediaType.MOVIE) {
             if (ownerChanging && !request.ignoreQuota) {
@@ -543,38 +645,25 @@ requestRoutes.put<{ requestId: string }>(
               }
             }
 
-            request.serverId = req.body.serverId;
-            request.profileId = req.body.profileId;
-            request.rootFolder = req.body.rootFolder;
-            request.tags = req.body.tags;
+            if (overrides) {
+              request.serverId = req.body.serverId;
+              request.profileId = overrides.profileId;
+              request.rootFolder = overrides.rootFolder;
+              request.tags = overrides.tags;
+            }
             request.requestedBy = requestUser as User;
 
             await requestRepository.save(request);
           } else if (request.type === MediaType.TV) {
             const mediaRepository = getRepository(Media);
-            if (
-              req.user?.hasPermission(
-                [Permission.MANAGE_REQUESTS, Permission.REQUEST_ADVANCED],
-                { type: 'or' }
-              )
-            ) {
+            if (overrides) {
               request.serverId = req.body.serverId;
-              request.profileId = req.body.profileId;
-              request.rootFolder = req.body.rootFolder;
-              request.languageProfileId = req.body.languageProfileId;
-              request.tags = req.body.tags;
+              request.profileId = overrides.profileId;
+              request.rootFolder = overrides.rootFolder;
+              request.languageProfileId = overrides.languageProfileId;
+              request.tags = overrides.tags;
             }
             request.requestedBy = requestUser as User;
-
-            const requestedSeasons = req.body.seasons as number[] | undefined;
-
-            if (!requestedSeasons || requestedSeasons.length === 0) {
-              return next({
-                status: 400,
-                message:
-                  'Missing seasons. If you want to cancel a series request, use the DELETE method.',
-              });
-            }
 
             // Same key as create, so an edit cannot claim a season that a new
             // request is taking at the same moment
@@ -607,10 +696,6 @@ requestRoutes.put<{ requestId: string }>(
                     return [...seasons, ...combinedSeasons];
                   }, [] as number[]);
 
-                const currentSeasons = request.seasons.map(
-                  (s) => s.seasonNumber
-                );
-
                 // Seasons the media already covers cannot be requested again, while
                 // the ones this request holds stay on it
                 const coveredSeasons = (media.seasons ?? [])
@@ -634,7 +719,7 @@ requestRoutes.put<{ requestId: string }>(
 
                 const newSeasons = filteredSeasons.filter(
                   (sn) =>
-                    !currentSeasons.includes(sn) && !coveredSeasons.includes(sn)
+                    addableSeasons.includes(sn) && !coveredSeasons.includes(sn)
                 );
 
                 const resultingSeasonCount =

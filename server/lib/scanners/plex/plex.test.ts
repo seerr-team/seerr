@@ -24,7 +24,11 @@ import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import availabilitySync from '@server/lib/availabilitySync';
 import { plexFullScanner } from '@server/lib/scanners/plex';
-import type { Library, SonarrSettings } from '@server/lib/settings';
+import type {
+  Library,
+  RadarrSettings,
+  SonarrSettings,
+} from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';
@@ -361,6 +365,26 @@ async function assertSeasonsAvailable(tmdbId: number, count: number) {
   }
   assert.strictEqual(updated.status, MediaStatus.AVAILABLE);
   return updated;
+}
+
+function fakePlexMovieItem(
+  ratingKey: string,
+  tmdbId: number,
+  resolutions: string[]
+): PlexLibraryItem {
+  return {
+    ratingKey,
+    title: 'Test Movie',
+    guid: 'plex://movie/test-movie',
+    Guid: [{ id: `tmdb://${tmdbId}` }],
+    addedAt: 1700000000,
+    updatedAt: 1700000000,
+    type: 'movie',
+    Media: resolutions.map(
+      (videoResolution) =>
+        ({ videoResolution }) as PlexLibraryItem['Media'][number]
+    ),
+  };
 }
 
 describe('Plex Scanner', () => {
@@ -753,6 +777,83 @@ describe('Plex Scanner', () => {
 
       assert.strictEqual(scanned.status, MediaStatus.PARTIALLY_AVAILABLE);
       assert.strictEqual(scanned.status4k, MediaStatus.PARTIALLY_AVAILABLE);
+    });
+  });
+
+  describe('movie versions', () => {
+    const movieLibrary: Library = {
+      id: 'test-movie-library-id',
+      name: 'Movies',
+      enabled: true,
+      type: 'movie',
+    };
+
+    beforeEach(() => {
+      configurePlexLibraries([movieLibrary]);
+    });
+
+    it('marks standard and 4K available when one item holds both versions', async () => {
+      getSettings().radarr = [{ is4k: true } as RadarrSettings];
+
+      const mediaRepository = getRepository(Media);
+      const media = await mediaRepository.save(
+        new Media({
+          tmdbId: 6200,
+          mediaType: MediaType.MOVIE,
+          status: MediaStatus.PROCESSING,
+          status4k: MediaStatus.PROCESSING,
+        })
+      );
+
+      getLibraryContentsImpl = async (id: string) =>
+        id === movieLibrary.id
+          ? {
+              totalSize: 1,
+              items: [
+                fakePlexMovieItem('plex-movie-key', 6200, ['1080', '4k']),
+              ],
+            }
+          : { totalSize: 0, items: [] };
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      const updated = await mediaRepository.findOneOrFail({
+        where: { id: media.id },
+      });
+
+      assert.strictEqual(updated.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(updated.status4k, MediaStatus.AVAILABLE);
+    });
+
+    it('marks a 4K-only item as standard when no 4K Radarr is configured', async () => {
+      getSettings().radarr = [];
+
+      const mediaRepository = getRepository(Media);
+      const media = await mediaRepository.save(
+        new Media({
+          tmdbId: 6201,
+          mediaType: MediaType.MOVIE,
+          status: MediaStatus.PROCESSING,
+          status4k: MediaStatus.UNKNOWN,
+        })
+      );
+
+      getLibraryContentsImpl = async (id: string) =>
+        id === movieLibrary.id
+          ? {
+              totalSize: 1,
+              items: [fakePlexMovieItem('plex-movie-4k-key', 6201, ['4k'])],
+            }
+          : { totalSize: 0, items: [] };
+
+      await runWithMockTimers(() => plexFullScanner.run());
+
+      const updated = await mediaRepository.findOneOrFail({
+        where: { id: media.id },
+      });
+
+      assert.strictEqual(updated.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(updated.status4k, MediaStatus.UNKNOWN);
     });
   });
 });

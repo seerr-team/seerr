@@ -1,8 +1,9 @@
 import JellyfinAPI from '@server/api/jellyfin';
 import PlexTvAPI from '@server/api/plextv';
+import PushoverAPI from '@server/api/pushover';
 import { ApiErrorCode } from '@server/constants/error';
 import { MediaServerType } from '@server/constants/server';
-import { UserType } from '@server/constants/user';
+import { UserType, maskedToken } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { UserSettings } from '@server/entity/UserSettings';
@@ -625,6 +626,21 @@ userSettingsRoutes.get<{ id: string }, UserSettingsNotificationsResponse>(
         return next({ status: 404, message: 'User not found.' });
       }
 
+      // "Owner" user settings cannot be viewed/modified by other users
+      if (user.id === 1 && req.user?.id !== 1) {
+        return next({
+          status: 403,
+          message: "You do not have permission to view this user's settings.",
+        });
+      }
+
+      if (!canModifyUser(user, req.user)) {
+        return next({
+          status: 403,
+          message: "You do not have permission to view this user's settings.",
+        });
+      }
+
       return res.status(200).json({
         emailEnabled: settings.email.enabled,
         pgpKey: user.settings?.pgpKey,
@@ -635,9 +651,15 @@ userSettingsRoutes.get<{ id: string }, UserSettingsNotificationsResponse>(
             ? settings.discord.types
             : 0,
         discordIds: user.settings?.discordIds ?? [],
-        pushbulletAccessToken: user.settings?.pushbulletAccessToken,
-        pushoverApplicationToken: user.settings?.pushoverApplicationToken,
-        pushoverUserKey: user.settings?.pushoverUserKey,
+        pushbulletAccessToken: user.settings?.pushbulletAccessToken
+          ? maskedToken
+          : undefined,
+        pushoverApplicationToken: user.settings?.pushoverApplicationToken
+          ? maskedToken
+          : undefined,
+        pushoverUserKey: user.settings?.pushoverUserKey
+          ? maskedToken
+          : undefined,
         pushoverSound: user.settings?.pushoverSound,
         telegramEnabled: settings.telegram.enabled,
         telegramBotUsername: settings.telegram.options.botUsername,
@@ -668,7 +690,7 @@ userSettingsRoutes.post<{ id: string }, UserSettingsNotificationsResponse>(
         return next({ status: 404, message: 'User not found.' });
       }
 
-      // "Owner" user settings cannot be modified by other users
+      // "Owner" user settings cannot be viewed/modified by other users
       if (user.id === 1 && req.user?.id !== 1) {
         return next({
           status: 403,
@@ -691,9 +713,18 @@ userSettingsRoutes.post<{ id: string }, UserSettingsNotificationsResponse>(
           user: req.user,
           pgpKey: req.body.pgpKey,
           discordIds,
-          pushbulletAccessToken: req.body.pushbulletAccessToken,
-          pushoverApplicationToken: req.body.pushoverApplicationToken,
-          pushoverUserKey: req.body.pushoverUserKey,
+          pushbulletAccessToken:
+            req.body.pushbulletAccessToken !== maskedToken
+              ? req.body.pushbulletAccessToken
+              : undefined,
+          pushoverApplicationToken:
+            req.body.pushoverApplicationToken !== maskedToken
+              ? req.body.pushoverApplicationToken
+              : undefined,
+          pushoverUserKey:
+            req.body.pushoverUserKey !== maskedToken
+              ? req.body.pushoverUserKey
+              : undefined,
           telegramChatId: req.body.telegramChatId,
           telegramMessageThreadId: req.body.telegramMessageThreadId,
           telegramSendSilently: req.body.telegramSendSilently,
@@ -702,10 +733,18 @@ userSettingsRoutes.post<{ id: string }, UserSettingsNotificationsResponse>(
       } else {
         user.settings.pgpKey = req.body.pgpKey;
         user.settings.discordIds = discordIds;
-        user.settings.pushbulletAccessToken = req.body.pushbulletAccessToken;
+        user.settings.pushbulletAccessToken =
+          req.body.pushbulletAccessToken !== maskedToken
+            ? req.body.pushbulletAccessToken
+            : user.settings.pushbulletAccessToken;
         user.settings.pushoverApplicationToken =
-          req.body.pushoverApplicationToken;
-        user.settings.pushoverUserKey = req.body.pushoverUserKey;
+          req.body.pushoverApplicationToken !== maskedToken
+            ? req.body.pushoverApplicationToken
+            : user.settings.pushoverApplicationToken;
+        user.settings.pushoverUserKey =
+          req.body.pushoverUserKey !== maskedToken
+            ? req.body.pushoverUserKey
+            : user.settings.pushoverUserKey;
         user.settings.pushoverSound = req.body.pushoverSound;
         user.settings.telegramChatId = req.body.telegramChatId;
         user.settings.telegramMessageThreadId =
@@ -723,9 +762,15 @@ userSettingsRoutes.post<{ id: string }, UserSettingsNotificationsResponse>(
       return res.status(200).json({
         pgpKey: user.settings.pgpKey,
         discordIds: user.settings.discordIds ?? [],
-        pushbulletAccessToken: user.settings.pushbulletAccessToken,
-        pushoverApplicationToken: user.settings.pushoverApplicationToken,
-        pushoverUserKey: user.settings.pushoverUserKey,
+        pushbulletAccessToken: user.settings.pushbulletAccessToken
+          ? maskedToken
+          : undefined,
+        pushoverApplicationToken: user.settings.pushoverApplicationToken
+          ? maskedToken
+          : undefined,
+        pushoverUserKey: user.settings.pushoverUserKey
+          ? maskedToken
+          : undefined,
         pushoverSound: user.settings.pushoverSound,
         telegramChatId: user.settings.telegramChatId,
         telegramMessageThreadId: user.settings.telegramMessageThreadId,
@@ -734,6 +779,50 @@ userSettingsRoutes.post<{ id: string }, UserSettingsNotificationsResponse>(
       });
     } catch (e) {
       next({ status: 500, message: e.message });
+    }
+  }
+);
+
+userSettingsRoutes.get<{ id: string }>(
+  '/notifications/pushover/sounds',
+  isOwnProfileOrAdmin(),
+  async (req, res, next) => {
+    const userRepository = getRepository(User);
+    const pushoverApi = new PushoverAPI();
+
+    try {
+      const user = await userRepository.findOne({
+        where: { id: Number(req.params.id) },
+      });
+
+      if (!user) {
+        return next({ status: 404, message: 'User not found.' });
+      }
+
+      if (!canModifyUser(user, req.user)) {
+        return next({
+          status: 403,
+          message: "You do not have permission to view this user's settings.",
+        });
+      }
+
+      if (!user.settings?.pushoverApplicationToken) {
+        return res.status(200).json([]);
+      }
+
+      const sounds = await pushoverApi.getSounds(
+        user.settings?.pushoverApplicationToken as string
+      );
+      res.status(200).json(sounds);
+    } catch (e) {
+      logger.debug('Something went wrong retrieving Pushover sounds', {
+        label: 'API',
+        errorMessage: e.message,
+      });
+      return next({
+        status: 500,
+        message: 'Unable to retrieve Pushover sounds.',
+      });
     }
   }
 );

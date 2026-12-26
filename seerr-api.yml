@@ -5415,7 +5415,7 @@ paths:
   /user/{userId}/settings/notifications:
     get:
       summary: Get notification settings for a user
-      description: Returns notification settings for a specific user. Requires `MANAGE_USERS` permission if viewing other users.
+      description: Returns notification settings for a specific user. Requires `MANAGE_USERS` permission if viewing other users. Saved tokens are masked for security.
       tags:
         - users
       parameters:
@@ -5431,9 +5431,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserSettingsNotifications'
+        '403':
+          description: User does not have permission to read this user's settings
+        '404':
+          description: User not found
     post:
       summary: Update notification settings for a user
-      description: Updates and returns notification settings for a specific user. Requires `MANAGE_USERS` permission if editing other users.
+      description: Updates and returns notification settings for a specific user. Requires `MANAGE_USERS` permission if editing other users. Sending the masked tokens will retain their current values.
       tags:
         - users
       parameters:
@@ -5455,6 +5459,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserSettingsNotifications'
+        '403':
+          description: User does not have permission to modify this user's settings
+        '404':
+          description: User not found
+  /user/{userId}/settings/notifications/pushover/sounds:
+    get:
+      summary: Get Pushover sounds
+      description: Returns valid Pushover sound options in a JSON array.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Returned Pushover sounds
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    description:
+                      type: string
+        '403':
+          description: User does not have permission to view this user's settings
+        '404':
+          description: User not found
   /user/{userId}/settings/permissions:
     get:
       summary: Get permission settings for a user
@@ -7430,7 +7468,7 @@ paths:
           example: available
           schema:
             type: string
-            enum: [available, partial, processing, pending, unknown, deleted]
+            enum: [available, partial, processing, pending, unknown]
       requestBody:
         content:
           application/json:
