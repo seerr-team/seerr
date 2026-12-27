@@ -8,7 +8,7 @@ Seerr helm chart for Kubernetes
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | Seerr Team |  | <https://github.com/orgs/seerr-team/people> |
 
