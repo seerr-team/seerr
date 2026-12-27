@@ -36,7 +36,7 @@ export const NixpkgVersion = () => {
         const unstableUrl =
           'https://raw.githubusercontent.com/NixOS/nixpkgs/refs/heads/nixos-unstable/pkgs/by-name/se/seerr/package.nix';
         const stableUrl =
-          'https://raw.githubusercontent.com/NixOS/nixpkgs/refs/heads/nixos-26.05/pkgs/by-name/se/seerr/package.nix';
+          'https://raw.githubusercontent.com/NixOS/nixpkgs/refs/heads/nixos-26.11/pkgs/by-name/se/seerr/package.nix';
 
         const [unstableResponse, stableResponse] = await Promise.all([
           fetch(unstableUrl),
