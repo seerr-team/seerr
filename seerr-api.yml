@@ -2123,11 +2123,35 @@ components:
           type: string
         native_name:
           type: string
-    OverrideRule:
+    RoutingRuleset:
       type: object
       properties:
         id:
+          type: number
+        name:
           type: string
+        mediaType:
+          type: string
+          enum:
+            - movie
+            - tv
+        is4k:
+          type: boolean
+        graph:
+          type: string
+          description: JSON string containing the routing graph (nodes and edges)
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - name
+        - mediaType
+        - graph
     Certification:
       type: object
       properties:
@@ -8226,138 +8250,187 @@ paths:
                   message:
                     type: string
                     example: Unable to retrieve TV certifications.
-  /overrideRule:
+  /routingRuleset:
     get:
-      summary: Get override rules
-      description: Returns a list of all override rules with their conditions and settings
+      summary: Get all routing rulesets
+      description: Returns a list of all routing rulesets
       tags:
-        - overriderule
+        - routingruleset
       responses:
         '200':
-          description: Override rules returned
+          description: Routing rulesets returned
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/OverrideRule'
+                  $ref: '#/components/schemas/RoutingRuleset'
     post:
-      summary: Create override rule
-      description: Creates a new Override Rule from the request body.
+      summary: Create routing ruleset
+      description: Creates a new routing ruleset
       tags:
-        - overriderule
-      responses:
-        '200':
-          description: 'Values were successfully created'
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/OverrideRule'
-  /overrideRule/{ruleId}:
-    put:
-      summary: Update override rule
-      description: Updates an Override Rule from the request body.
-      tags:
-        - overriderule
-      parameters:
-        - in: path
-          name: ruleId
-          required: true
-          schema:
-            type: number
-      responses:
-        '200':
-          description: 'Values were successfully updated'
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/OverrideRule'
-    delete:
-      summary: Delete override rule by ID
-      description: Deletes the override rule with the provided ruleId.
-      tags:
-        - overriderule
-      parameters:
-        - in: path
-          name: ruleId
-          required: true
-          schema:
-            type: number
-      responses:
-        '200':
-          description: Override rule successfully deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OverrideRule'
-  /overrideRule/advancedRequest:
-    post:
-      summary: Advanced override rule request
-      description: Processes an advanced override rule request.
-      tags:
-        - overriderule
+        - routingruleset
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - mediaType
-                - tmdbId
               properties:
+                name:
+                  type: string
                 mediaType:
                   type: string
-                tmdbId:
-                  type: number
-                  example: 1
+                  enum:
+                    - movie
+                    - tv
                 is4k:
                   type: boolean
-                  example: false
-                requestId:
-                  type: number
-                  nullable: true
-                requestUser:
-                  type: number
-                  nullable: true
-                tags:
-                  type: array
-                  items:
-                    type: number
-                  nullable: true
-                serviceId:
-                  type: number
-                  nullable: true
+                graph:
+                  type: object
+                  description: The routing graph containing nodes and edges
+                isActive:
+                  type: boolean
+              required:
+                - name
+                - mediaType
+                - graph
+      responses:
+        '201':
+          description: Routing ruleset created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRuleset'
+  /routingRuleset/preview:
+    get:
+      summary: Preview routing result for a media item
+      description: Returns what routing rules would apply to a given media request
+      tags:
+        - routingruleset
+      parameters:
+        - in: query
+          name: tmdbId
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: mediaType
+          required: true
+          schema:
+            type: string
+            enum:
+              - movie
+              - tv
+        - in: query
+          name: is4k
+          schema:
+            type: string
+        - in: query
+          name: userId
+          schema:
+            type: number
       responses:
         '200':
-          description: Advanced override rule request processed
+          description: Routing preview result
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  rootFolder:
+                  match:
+                    type: boolean
+                  declined:
+                    type: boolean
+                  serverName:
                     type: string
-                    nullable: true
+                  serverId:
+                    type: number
                   profileId:
                     type: number
-                    nullable: true
+                  rootFolder:
+                    type: string
                   tags:
                     type: array
                     items:
                       type: number
-                    nullable: true
-        '403':
-          description: User does not have permission to modify the request user
-        '404':
-          description: User, media or request not found
-        '500':
-          description: Unable to evaluate override rules
-
+                  languageProfileId:
+                    type: number
+  /routingRuleset/{id}:
+    get:
+      summary: Get routing ruleset by ID
+      description: Returns a single routing ruleset
+      tags:
+        - routingruleset
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Routing ruleset returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRuleset'
+    put:
+      summary: Update routing ruleset
+      description: Updates an existing routing ruleset
+      tags:
+        - routingruleset
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                mediaType:
+                  type: string
+                  enum:
+                    - movie
+                    - tv
+                is4k:
+                  type: boolean
+                graph:
+                  type: object
+                isActive:
+                  type: boolean
+      responses:
+        '200':
+          description: Routing ruleset updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRuleset'
+    delete:
+      summary: Delete routing ruleset by ID
+      description: Deletes the routing ruleset with the provided ID
+      tags:
+        - routingruleset
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Routing ruleset deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRuleset'
 security:
   - cookieAuth: []
   - apiKey: []

@@ -308,7 +308,6 @@ function configureRadarr(overrides: Partial<RadarrSettings>[] = [{}]): void {
     syncEnabled: true,
     preventSearch: false,
     tagRequests: false,
-    overrideRule: [],
     externalUrl: '',
     ...o,
   })) as RadarrSettings[];

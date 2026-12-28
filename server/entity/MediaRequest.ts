@@ -9,8 +9,13 @@ import {
 import { getRepository } from '@server/datasource';
 import type { MediaRequestBody } from '@server/interfaces/api/requestInterfaces';
 import notificationManager, { Notification } from '@server/lib/notifications';
-import overrideRules from '@server/lib/overrideRules';
 import { Permission } from '@server/lib/permissions';
+import { buildMediaContext } from '@server/lib/routing/buildMediaContext';
+import {
+  resolveRouting,
+  routedOptions,
+  routingCoverage,
+} from '@server/lib/routing/resolveRouting';
 import {
   isAnimeMedia,
   resolveService,
@@ -278,7 +283,7 @@ export class MediaRequest {
     const requestsServer =
       isAdvanced && requestBody.serverId != null && requestBody.serverId >= 0;
 
-    // An unknown serverId, or one for the other 4K type, falls back to the default server
+    // An unknown serverId, or one for the other 4K type, falls back to the routed or default server
     const { fellBack } = resolveService(
       servicesFor(requestBody.mediaType),
       requestBody.is4k || false,
@@ -296,56 +301,64 @@ export class MediaRequest {
       ? requestBody.languageProfileId
       : undefined;
 
-    const ruleResult = await overrideRules({
+    const routingResult = await resolveRouting(
+      requestBody.mediaType === MediaType.MOVIE ? 'movie' : 'tv',
+      requestBody.is4k || false,
+      buildMediaContext(tmdbMedia, requestUser.id)
+    );
+
+    let autoDeclined = false;
+
+    if (routingResult?.declined) {
+      // Users with the Manage Requests permission can bypass a routing decline,
+      // but auto-requests cannot
+      if (
+        user.hasPermission(Permission.MANAGE_REQUESTS) &&
+        !options.isAutoRequest
+      ) {
+        logger.debug('Routing decline overridden by MANAGE_REQUESTS user.', {
+          label: 'Media Request',
+        });
+      } else {
+        logger.debug('Request auto-declined by routing ruleset.', {
+          label: 'Media Request',
+        });
+        autoDeclined = true;
+      }
+    }
+
+    const serverId = requestedServiceId ?? routingResult?.serverId;
+    const routed = routedOptions({
+      result: routingResult,
       mediaType: requestBody.mediaType,
       is4k: requestBody.is4k || false,
-      serviceId: requestedServiceId,
-      tmdbMedia,
-      requestUser,
-      tags,
+      serviceId: serverId,
     });
-    // Advanced users pick these in the modal, so we don't want to override them if they are set
-    const overrideRulesResult = isAdvanced
-      ? {
-          rootFolder: rootFolder ? null : ruleResult.rootFolder,
-          profileId: profileId ? null : ruleResult.profileId,
-          tags: tags ? null : ruleResult.tags,
-        }
-      : ruleResult;
 
-    // After the rules, so a default an advanced requester sent still keeps a rule out
+    // Advanced users pick these in the modal, so routing only fills what they left unset
+    const routedFill = {
+      rootFolder: rootFolder ? undefined : routed.rootFolder,
+      profileId: profileId ? undefined : routed.profileId,
+      languageProfileId: languageProfileId
+        ? undefined
+        : routed.languageProfileId,
+      tags: tags ? undefined : routed.tags,
+    };
+
+    // After routing, so a default an advanced requester sent still wins over it
     const chosen = stripDefaultOverrides({
       mediaType: requestBody.mediaType,
       is4k: requestBody.is4k || false,
-      serviceId: requestedServiceId,
+      serviceId: serverId,
       isAnime: isAnimeMedia(tmdbMedia),
       overrides: { rootFolder, profileId, languageProfileId, tags },
-      covered: ruleResult.covered,
+      covered: routingCoverage(routed),
     });
-    rootFolder = chosen.rootFolder ?? undefined;
-    profileId = chosen.profileId ?? undefined;
-    languageProfileId = chosen.languageProfileId ?? undefined;
-    tags = chosen.tags ?? undefined;
-
-    if (overrideRulesResult.rootFolder) {
-      rootFolder = overrideRulesResult.rootFolder;
-    }
-    if (overrideRulesResult.profileId) {
-      profileId = overrideRulesResult.profileId;
-    }
-    if (overrideRulesResult.tags) {
-      tags = overrideRulesResult.tags;
-    }
-    if (
-      overrideRulesResult.rootFolder ||
-      overrideRulesResult.profileId ||
-      overrideRulesResult.tags
-    ) {
-      logger.debug('Override rule applied.', {
-        label: 'Override Rules',
-        overrides: overrideRulesResult,
-      });
-    }
+    rootFolder = routedFill.rootFolder ?? chosen.rootFolder ?? undefined;
+    profileId = routedFill.profileId ?? chosen.profileId ?? undefined;
+    languageProfileId =
+      routedFill.languageProfileId ?? chosen.languageProfileId ?? undefined;
+    tags = routedFill.tags ?? chosen.tags ?? undefined;
 
     if (requestBody.mediaType === MediaType.MOVIE) {
       await mediaRepository.save(media);
@@ -355,20 +368,22 @@ export class MediaRequest {
         media,
         requestedBy: requestUser,
         // If the user is an admin or has the "auto approve" permission, automatically approve the request
-        status: user.hasPermission(
-          [
-            requestBody.is4k
-              ? Permission.AUTO_APPROVE_4K
-              : Permission.AUTO_APPROVE,
-            requestBody.is4k
-              ? Permission.AUTO_APPROVE_4K_MOVIE
-              : Permission.AUTO_APPROVE_MOVIE,
-            Permission.MANAGE_REQUESTS,
-          ],
-          { type: 'or' }
-        )
-          ? MediaRequestStatus.APPROVED
-          : MediaRequestStatus.PENDING,
+        status: autoDeclined
+          ? MediaRequestStatus.DECLINED
+          : user.hasPermission(
+                [
+                  requestBody.is4k
+                    ? Permission.AUTO_APPROVE_4K
+                    : Permission.AUTO_APPROVE,
+                  requestBody.is4k
+                    ? Permission.AUTO_APPROVE_4K_MOVIE
+                    : Permission.AUTO_APPROVE_MOVIE,
+                  Permission.MANAGE_REQUESTS,
+                ],
+                { type: 'or' }
+              )
+            ? MediaRequestStatus.APPROVED
+            : MediaRequestStatus.PENDING,
         modifiedBy: user.hasPermission(
           [
             requestBody.is4k
@@ -384,7 +399,7 @@ export class MediaRequest {
           ? user
           : undefined,
         is4k: requestBody.is4k,
-        serverId: requestedServiceId,
+        serverId: serverId,
         profileId: profileId,
         rootFolder: rootFolder,
         tags: tags,
@@ -474,20 +489,22 @@ export class MediaRequest {
         media,
         requestedBy: requestUser,
         // If the user is an admin or has the "auto approve" permission, automatically approve the request
-        status: user.hasPermission(
-          [
-            requestBody.is4k
-              ? Permission.AUTO_APPROVE_4K
-              : Permission.AUTO_APPROVE,
-            requestBody.is4k
-              ? Permission.AUTO_APPROVE_4K_TV
-              : Permission.AUTO_APPROVE_TV,
-            Permission.MANAGE_REQUESTS,
-          ],
-          { type: 'or' }
-        )
-          ? MediaRequestStatus.APPROVED
-          : MediaRequestStatus.PENDING,
+        status: autoDeclined
+          ? MediaRequestStatus.DECLINED
+          : user.hasPermission(
+                [
+                  requestBody.is4k
+                    ? Permission.AUTO_APPROVE_4K
+                    : Permission.AUTO_APPROVE,
+                  requestBody.is4k
+                    ? Permission.AUTO_APPROVE_4K_TV
+                    : Permission.AUTO_APPROVE_TV,
+                  Permission.MANAGE_REQUESTS,
+                ],
+                { type: 'or' }
+              )
+            ? MediaRequestStatus.APPROVED
+            : MediaRequestStatus.PENDING,
         modifiedBy: user.hasPermission(
           [
             requestBody.is4k
@@ -503,7 +520,7 @@ export class MediaRequest {
           ? user
           : undefined,
         is4k: requestBody.is4k,
-        serverId: requestedServiceId,
+        serverId: serverId,
         profileId: profileId,
         rootFolder: rootFolder,
         languageProfileId: languageProfileId,
@@ -512,20 +529,22 @@ export class MediaRequest {
           (sn) =>
             new SeasonRequest({
               seasonNumber: sn,
-              status: user.hasPermission(
-                [
-                  requestBody.is4k
-                    ? Permission.AUTO_APPROVE_4K
-                    : Permission.AUTO_APPROVE,
-                  requestBody.is4k
-                    ? Permission.AUTO_APPROVE_4K_TV
-                    : Permission.AUTO_APPROVE_TV,
-                  Permission.MANAGE_REQUESTS,
-                ],
-                { type: 'or' }
-              )
-                ? MediaRequestStatus.APPROVED
-                : MediaRequestStatus.PENDING,
+              status: autoDeclined
+                ? MediaRequestStatus.DECLINED
+                : user.hasPermission(
+                      [
+                        requestBody.is4k
+                          ? Permission.AUTO_APPROVE_4K
+                          : Permission.AUTO_APPROVE,
+                        requestBody.is4k
+                          ? Permission.AUTO_APPROVE_4K_TV
+                          : Permission.AUTO_APPROVE_TV,
+                        Permission.MANAGE_REQUESTS,
+                      ],
+                      { type: 'or' }
+                    )
+                  ? MediaRequestStatus.APPROVED
+                  : MediaRequestStatus.PENDING,
             })
         ),
         isAutoRequest: options.isAutoRequest ?? false,

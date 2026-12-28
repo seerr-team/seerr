@@ -3,9 +3,8 @@ import { before, describe, it } from 'node:test';
 
 import TheMovieDb from '@server/api/themoviedb';
 import type { TmdbMovieDetails } from '@server/api/themoviedb/interfaces';
-import { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
-import OverrideRule from '@server/entity/OverrideRule';
+import RoutingRuleset from '@server/entity/RoutingRuleset';
 import { User } from '@server/entity/User';
 import { Permission } from '@server/lib/permissions';
 import type { RadarrSettings } from '@server/lib/settings';
@@ -17,7 +16,7 @@ import express from 'express';
 import session from 'express-session';
 import request from 'supertest';
 import authRoutes from './auth';
-import overrideRuleRoutes from './overrideRule';
+import routingRulesetRoutes from './routingRuleset';
 
 Object.defineProperty(TheMovieDb.prototype, 'getMovie', {
   get() {
@@ -48,7 +47,7 @@ function createApp() {
   );
   app.use(checkUser);
   app.use('/auth', authRoutes);
-  app.use('/overrideRule', overrideRuleRoutes);
+  app.use('/routingRuleset', routingRulesetRoutes);
   app.use(
     (
       err: { status?: number; message?: string },
@@ -86,8 +85,8 @@ async function loginAs(email: string, password: string) {
   }
 }
 
-describe('POST /overrideRule/advancedRequest', () => {
-  it('returns the server default tags plus the rule tags', async () => {
+describe('GET /routingRuleset/preview', () => {
+  it('returns the routed values that differ from the server defaults', async () => {
     getSettings().radarr = [
       {
         id: 1,
@@ -103,8 +102,26 @@ describe('POST /overrideRule/advancedRequest', () => {
         tags: [1],
       } as RadarrSettings,
     ];
-    await getRepository(OverrideRule).save(
-      new OverrideRule({ radarrServiceId: 1, tags: '2' })
+    await getRepository(RoutingRuleset).save(
+      new RoutingRuleset({
+        name: 'Test',
+        mediaType: 'movie',
+        is4k: false,
+        graph: JSON.stringify({
+          nodes: [
+            { id: 'start', type: 'start', position: { x: 0, y: 0 }, data: {} },
+            {
+              id: 'end',
+              type: 'action',
+              position: { x: 0, y: 0 },
+              data: { serverId: 1, rootFolder: '/movies', tags: [2] },
+            },
+          ],
+          edges: [
+            { id: 'e', source: 'start', target: 'end', sourceHandle: 'next' },
+          ],
+        }),
+      })
     );
 
     const userRepo = getRepository(User);
@@ -115,15 +132,15 @@ describe('POST /overrideRule/advancedRequest', () => {
     await userRepo.save(requester);
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
-    const res = await agent.post('/overrideRule/advancedRequest').send({
-      mediaType: MediaType.MOVIE,
-      is4k: false,
-      tmdbId: 88030,
-      requestUser: requester.id,
-      serviceId: 1,
-    });
+    const res = await agent.get(
+      '/routingRuleset/preview?tmdbId=88030&mediaType=movie&is4k=false'
+    );
 
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual(res.body.tags, [1, 2]);
+    assert.deepStrictEqual(res.body, {
+      match: true,
+      declined: false,
+      tags: [2],
+    });
   });
 });

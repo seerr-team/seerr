@@ -10,6 +10,7 @@ import defineMessages from '@app/utils/defineMessages';
 import { MediaStatus } from '@server/constants/media';
 import type { MediaRequest } from '@server/entity/MediaRequest';
 import type { NonFunctionProperties } from '@server/interfaces/api/common';
+import type { RoutingPreviewResult } from '@server/interfaces/api/routingRulesetInterfaces';
 import type { QuotaResponse } from '@server/interfaces/api/userInterfaces';
 import { Permission } from '@server/lib/permissions';
 import type { MovieDetails } from '@server/models/Movie';
@@ -67,6 +68,11 @@ const MovieRequestModal = ({
     user &&
       (!requestOverrides?.user?.id || hasPermission(Permission.MANAGE_USERS))
       ? `/api/v1/user/${requestOverrides?.user?.id ?? user.id}/quota`
+      : null
+  );
+  const { data: routingPreview } = useSWR<RoutingPreviewResult>(
+    data && !editRequest
+      ? `/api/v1/routingRuleset/preview?tmdbId=${tmdbId}&mediaType=movie&is4k=${is4k}&userId=${requestOverrides?.user?.id ?? user?.id}`
       : null
   );
 
@@ -291,10 +297,8 @@ const MovieRequestModal = ({
         ) && (
           <AdvancedRequester
             type="movie"
-            tmdbId={tmdbId}
             is4k={is4k}
             requestUser={editRequest.requestedBy}
-            requestId={editRequest.id}
             defaultOverrides={{
               folder: editRequest.rootFolder,
               profile: editRequest.profileId,
@@ -367,10 +371,10 @@ const MovieRequestModal = ({
         { type: 'or' }
       ) && (
         <AdvancedRequester
-          tmdbId={tmdbId}
           type="movie"
           is4k={is4k}
           quota={quota}
+          routingPreview={routingPreview}
           onChange={(overrides) => {
             setRequestOverrides(overrides);
           }}

@@ -18,10 +18,15 @@ import {
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import { MediaRequest } from '@server/entity/MediaRequest';
-import OverrideRule from '@server/entity/OverrideRule';
+import RoutingRuleset from '@server/entity/RoutingRuleset';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
+import type {
+  ActionNodeData,
+  ConditionNodeData,
+  RoutingGraph,
+} from '@server/interfaces/api/routingRulesetInterfaces';
 import notificationManager, { Notification } from '@server/lib/notifications';
 import { Permission } from '@server/lib/permissions';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
@@ -213,6 +218,54 @@ beforeEach(() => {
 });
 
 setupTestDb();
+
+async function seedRouting(
+  mediaType: MediaType,
+  {
+    userId,
+    keywordId,
+    declined,
+    ...action
+  }: ActionNodeData & {
+    userId?: number;
+    keywordId?: number;
+    declined?: boolean;
+  }
+) {
+  const position = { x: 0, y: 0 };
+  const condition: ConditionNodeData | undefined =
+    userId !== undefined
+      ? { field: 'user', operator: '==', value: [userId] }
+      : keywordId !== undefined
+        ? { field: 'keyword', operator: 'contains', value: [keywordId] }
+        : undefined;
+  const graph: RoutingGraph = {
+    nodes: [
+      { id: 'start', type: 'start', position, data: {} },
+      ...(condition
+        ? [{ id: 'if', type: 'condition' as const, position, data: condition }]
+        : []),
+      declined
+        ? { id: 'end', type: 'decline', position, data: {} }
+        : { id: 'end', type: 'action', position, data: action },
+    ],
+    edges: condition
+      ? [
+          { id: 'e1', source: 'start', target: 'if', sourceHandle: 'next' },
+          { id: 'e2', source: 'if', target: 'end', sourceHandle: 'true' },
+        ]
+      : [{ id: 'e1', source: 'start', target: 'end', sourceHandle: 'next' }],
+  };
+
+  await getRepository(RoutingRuleset).save(
+    new RoutingRuleset({
+      name: 'Test',
+      mediaType: mediaType === MediaType.MOVIE ? 'movie' : 'tv',
+      is4k: false,
+      graph: JSON.stringify(graph),
+    })
+  );
+}
 
 async function loginAs(email: string, password: string) {
   const settings = getSettings();
@@ -489,13 +542,11 @@ describe('PUT /request/:requestId (movie)', () => {
     const admin = await getRepository(User).findOneOrFail({
       where: { email: 'admin@seerr.dev' },
     });
-    await getRepository(OverrideRule).save(
-      new OverrideRule({
-        radarrServiceId: 1,
-        users: String(admin.id),
-        rootFolder: '/rule',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 1,
+      userId: admin.id,
+      rootFolder: '/rule',
+    });
 
     const requestRepo = getRepository(MediaRequest);
     const mediaRequest = await seedRequest();
@@ -518,9 +569,7 @@ describe('PUT /request/:requestId (movie)', () => {
 
   it('checks rule coverage against the server the edit selects', async () => {
     configureRadarr([{ id: 1 }, { id: 2 }]);
-    await getRepository(OverrideRule).save(
-      new OverrideRule({ radarrServiceId: 2, rootFolder: '/rule' })
-    );
+    await seedRouting(MediaType.MOVIE, { serverId: 2, rootFolder: '/rule' });
 
     const requestRepo = getRepository(MediaRequest);
     const mediaRequest = await seedRequest();
@@ -2243,8 +2292,8 @@ describe('DELETE /request/:requestId, deleted media status restoration', () => {
   });
 });
 
-describe('POST /request (movie), override rules', () => {
-  it('applies an override rule when the default Radarr server id differs from its array index', async () => {
+describe('POST /request (movie), routing rulesets', () => {
+  it('applies a routing ruleset when the default Radarr server id differs from its array index', async () => {
     configureRadarr([{ id: 5, isDefault: true, is4k: false }]);
     getSettings().sonarr = [];
 
@@ -2252,15 +2301,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 5,
-        users: String(friend.id),
-        rootFolder: '/overridden/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 5,
+      userId: friend.id,
+      rootFolder: '/overridden/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2272,7 +2317,7 @@ describe('POST /request (movie), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/overridden/movies');
   });
 
-  it('applies an override rule when the default Radarr server id matches its array index (sanity check)', async () => {
+  it('applies a routing ruleset when the default Radarr server id matches its array index (sanity check)', async () => {
     configureRadarr([{ id: 0, isDefault: true, is4k: false }]);
     getSettings().sonarr = [];
 
@@ -2280,15 +2325,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 0,
-        users: String(friend.id),
-        rootFolder: '/overridden/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 0,
+      userId: friend.id,
+      rootFolder: '/overridden/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2300,7 +2341,7 @@ describe('POST /request (movie), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/overridden/movies');
   });
 
-  it('does not apply an unrelated override rule when there is no default Radarr server configured', async () => {
+  it('does not apply an unrelated routing ruleset when there is no default Radarr server configured', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
 
@@ -2308,15 +2349,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 999,
-        users: String(friend.id),
-        rootFolder: '/overridden/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 999,
+      userId: friend.id,
+      rootFolder: '/overridden/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2328,7 +2365,7 @@ describe('POST /request (movie), override rules', () => {
     assert.strictEqual(res.body.rootFolder, null);
   });
 
-  it('applies the selected server override rule when a specific server is requested', async () => {
+  it('applies the selected server routing when a specific server is requested', async () => {
     configureRadarr([
       { id: 1, isDefault: true, is4k: false },
       { id: 2, is4k: false },
@@ -2338,15 +2375,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await seedUser('demo@seerr.dev', {
       permissions: Permission.REQUEST | Permission.REQUEST_ADVANCED,
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 2,
-        users: String(friend.id),
-        rootFolder: '/selected/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 2,
+      userId: friend.id,
+      rootFolder: '/selected/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2359,7 +2392,7 @@ describe('POST /request (movie), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/selected/movies');
   });
 
-  it('does not apply the default server override rule when another server is requested', async () => {
+  it('does not apply the default server routing when another server is requested', async () => {
     configureRadarr([
       { id: 1, isDefault: true, is4k: false },
       { id: 2, is4k: false },
@@ -2369,15 +2402,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await seedUser('demo@seerr.dev', {
       permissions: Permission.REQUEST | Permission.REQUEST_ADVANCED,
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 1,
-        users: String(friend.id),
-        rootFolder: '/default/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 1,
+      userId: friend.id,
+      rootFolder: '/default/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2390,7 +2419,7 @@ describe('POST /request (movie), override rules', () => {
     assert.strictEqual(res.body.rootFolder, null);
   });
 
-  it('falls back to the default server override rule when the requested server does not exist', async () => {
+  it('falls back to the default server routing when the requested server does not exist', async () => {
     configureRadarr([{ id: 1, isDefault: true, is4k: false }]);
     getSettings().sonarr = [];
 
@@ -2398,15 +2427,11 @@ describe('POST /request (movie), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        radarrServiceId: 1,
-        users: String(friend.id),
-        rootFolder: '/default/movies',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 1,
+      userId: friend.id,
+      rootFolder: '/default/movies',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2420,8 +2445,8 @@ describe('POST /request (movie), override rules', () => {
   });
 });
 
-describe('POST /request (tv), override rules', () => {
-  it('applies an override rule when the default Sonarr server id differs from its array index', async () => {
+describe('POST /request (tv), routing rulesets', () => {
+  it('applies a routing ruleset when the default Sonarr server id differs from its array index', async () => {
     configureSonarr([{ id: 5, isDefault: true, is4k: false }]);
     getSettings().radarr = [];
 
@@ -2429,15 +2454,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 5,
-        users: String(friend.id),
-        rootFolder: '/overridden/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 5,
+      userId: friend.id,
+      rootFolder: '/overridden/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2450,7 +2471,7 @@ describe('POST /request (tv), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/overridden/tv');
   });
 
-  it('applies an override rule when the default Sonarr server id matches its array index (sanity check)', async () => {
+  it('applies a routing ruleset when the default Sonarr server id matches its array index (sanity check)', async () => {
     configureSonarr([{ id: 0, isDefault: true, is4k: false }]);
     getSettings().radarr = [];
 
@@ -2458,15 +2479,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 0,
-        users: String(friend.id),
-        rootFolder: '/overridden/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 0,
+      userId: friend.id,
+      rootFolder: '/overridden/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2479,7 +2496,7 @@ describe('POST /request (tv), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/overridden/tv');
   });
 
-  it('does not apply an unrelated override rule when there is no default Sonarr server configured', async () => {
+  it('does not apply an unrelated routing ruleset when there is no default Sonarr server configured', async () => {
     getSettings().radarr = [];
     getSettings().sonarr = [];
 
@@ -2487,15 +2504,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 999,
-        users: String(friend.id),
-        rootFolder: '/overridden/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 999,
+      userId: friend.id,
+      rootFolder: '/overridden/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2508,7 +2521,7 @@ describe('POST /request (tv), override rules', () => {
     assert.strictEqual(res.body.rootFolder, null);
   });
 
-  it('applies the selected server override rule when a specific server is requested', async () => {
+  it('applies the selected server routing when a specific server is requested', async () => {
     configureSonarr([
       { id: 1, isDefault: true, is4k: false },
       { id: 2, is4k: false },
@@ -2518,15 +2531,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await seedUser('demo@seerr.dev', {
       permissions: Permission.REQUEST | Permission.REQUEST_ADVANCED,
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 2,
-        users: String(friend.id),
-        rootFolder: '/selected/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 2,
+      userId: friend.id,
+      rootFolder: '/selected/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2540,7 +2549,7 @@ describe('POST /request (tv), override rules', () => {
     assert.strictEqual(res.body.rootFolder, '/selected/tv');
   });
 
-  it('does not apply the default server override rule when another server is requested', async () => {
+  it('does not apply the default server routing when another server is requested', async () => {
     configureSonarr([
       { id: 1, isDefault: true, is4k: false },
       { id: 2, is4k: false },
@@ -2550,15 +2559,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await seedUser('demo@seerr.dev', {
       permissions: Permission.REQUEST | Permission.REQUEST_ADVANCED,
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 1,
-        users: String(friend.id),
-        rootFolder: '/default/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 1,
+      userId: friend.id,
+      rootFolder: '/default/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2572,7 +2577,7 @@ describe('POST /request (tv), override rules', () => {
     assert.strictEqual(res.body.rootFolder, null);
   });
 
-  it('falls back to the default server override rule when the requested server does not exist', async () => {
+  it('falls back to the default server routing when the requested server does not exist', async () => {
     configureSonarr([{ id: 1, isDefault: true, is4k: false }]);
     getSettings().radarr = [];
 
@@ -2580,15 +2585,11 @@ describe('POST /request (tv), override rules', () => {
     const friend = await userRepo.findOneOrFail({
       where: { email: 'demo@seerr.dev' },
     });
-
-    const overrideRuleRepo = getRepository(OverrideRule);
-    await overrideRuleRepo.save(
-      new OverrideRule({
-        sonarrServiceId: 1,
-        users: String(friend.id),
-        rootFolder: '/default/tv',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 1,
+      userId: friend.id,
+      rootFolder: '/default/tv',
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2603,7 +2604,7 @@ describe('POST /request (tv), override rules', () => {
   });
 });
 
-describe('POST /request, override rules and requester choices', () => {
+describe('POST /request, routing rulesets and requester choices', () => {
   async function requestWithRule(permissions: number) {
     configureRadarr([{ id: 1, isDefault: true, is4k: false }]);
     getSettings().sonarr = [];
@@ -2615,14 +2616,12 @@ describe('POST /request, override rules and requester choices', () => {
     requester.permissions = permissions;
     await userRepo.save(requester);
 
-    await getRepository(OverrideRule).save(
-      new OverrideRule({
-        radarrServiceId: 1,
-        rootFolder: '/rule',
-        profileId: 7,
-        tags: '2',
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 1,
+      rootFolder: '/rule',
+      profileId: 7,
+      tags: [2],
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     return agent.post('/request').send({
@@ -2820,13 +2819,11 @@ describe('POST /request, service default normalisation', () => {
   });
 
   it('fills the fields an advanced requester did not send from the rule', async () => {
-    await getRepository(OverrideRule).save(
-      new OverrideRule({
-        radarrServiceId: 1,
-        rootFolder: '/rule',
-        profileId: 7,
-      })
-    );
+    await seedRouting(MediaType.MOVIE, {
+      serverId: 1,
+      rootFolder: '/rule',
+      profileId: 7,
+    });
 
     const res = await requestAsAdvanced({ mediaId: 88022, serverId: 1 }, {});
 
@@ -2836,9 +2833,7 @@ describe('POST /request, service default normalisation', () => {
   });
 
   it('keeps a default sent over a rule through an edit', async () => {
-    await getRepository(OverrideRule).save(
-      new OverrideRule({ radarrServiceId: 1, rootFolder: '/rule' })
-    );
+    await seedRouting(MediaType.MOVIE, { serverId: 1, rootFolder: '/rule' });
 
     const res = await requestAsAdvanced(
       { mediaId: 88023, serverId: 1, rootFolder: '/movies' },
@@ -2863,11 +2858,9 @@ describe('POST /request, service default normalisation', () => {
     assert.strictEqual(saved.rootFolder, '/movies');
   });
 
-  it('adds rule tags to the server default tags for a regular requester', async () => {
+  it('uses the routed tags instead of the server default tags for a regular requester', async () => {
     configureRadarr([{ id: 1, tags: [1] }]);
-    await getRepository(OverrideRule).save(
-      new OverrideRule({ radarrServiceId: 1, tags: '2' })
-    );
+    await seedRouting(MediaType.MOVIE, { serverId: 1, tags: [2] });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2876,19 +2869,17 @@ describe('POST /request, service default normalisation', () => {
     });
 
     assert.strictEqual(res.status, 201);
-    assert.deepStrictEqual(res.body.tags, [1, 2]);
+    assert.deepStrictEqual(res.body.tags, [2]);
   });
 
-  it('adds rule tags to the anime tags for an anime series', async () => {
+  it('uses the routed tags instead of the anime tags for an anime series', async () => {
     configureSonarr([{ id: 1, tags: [1], animeTags: [5] }]);
     getTvShowImpl = async ({ tvId }) => fakeTmdbShow(tvId, [ANIME_KEYWORD_ID]);
-    await getRepository(OverrideRule).save(
-      new OverrideRule({
-        sonarrServiceId: 1,
-        keywords: String(ANIME_KEYWORD_ID),
-        tags: '2',
-      })
-    );
+    await seedRouting(MediaType.TV, {
+      serverId: 1,
+      keywordId: ANIME_KEYWORD_ID,
+      tags: [2],
+    });
 
     const agent = await loginAs('demo@seerr.dev', 'test1234');
     const res = await agent.post('/request').send({
@@ -2898,7 +2889,7 @@ describe('POST /request, service default normalisation', () => {
     });
 
     assert.strictEqual(res.status, 201);
-    assert.deepStrictEqual(res.body.tags, [5, 2]);
+    assert.deepStrictEqual(res.body.tags, [2]);
   });
 });
 
@@ -3032,5 +3023,78 @@ describe('DELETE /request/:requestId, orphaned season status reset', () => {
     const updated = await mediaRepo.findOneOrFail({ where: { id: media.id } });
     assert.strictEqual(updated.seasons[0].status, MediaStatus.UNKNOWN);
     assert.strictEqual(updated.seasons[0].status4k, MediaStatus.PROCESSING);
+  });
+});
+
+describe('POST /request, routing declines', () => {
+  it('declines a request the routing ruleset declines', async () => {
+    configureRadarr([{ id: 1 }]);
+    await seedRouting(MediaType.MOVIE, { declined: true });
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.MOVIE,
+      mediaId: 88100,
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.status, MediaRequestStatus.DECLINED);
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: 88100 },
+    });
+    assert.strictEqual(media.status, MediaStatus.UNKNOWN);
+  });
+
+  it('declines the seasons of a declined series request', async () => {
+    configureSonarr([{ id: 1 }]);
+    await seedRouting(MediaType.TV, { declined: true });
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.TV,
+      mediaId: 88101,
+      seasons: [1],
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.status, MediaRequestStatus.DECLINED);
+    assert.strictEqual(res.body.seasons[0].status, MediaRequestStatus.DECLINED);
+  });
+
+  it('lets a request manager bypass a decline', async (t) => {
+    t.mock.method(
+      MediaRequestSubscriber.prototype,
+      'sendToRadarr',
+      async () => undefined
+    );
+    configureRadarr([{ id: 1 }]);
+    await seedRouting(MediaType.MOVIE, { declined: true });
+
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.MOVIE,
+      mediaId: 88102,
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.status, MediaRequestStatus.APPROVED);
+  });
+});
+
+describe('POST /request, routed server', () => {
+  it('stores the routed server and its options for a regular requester', async () => {
+    configureRadarr([{ id: 1, isDefault: true }, { id: 2 }]);
+    await seedRouting(MediaType.MOVIE, { serverId: 2, rootFolder: '/routed' });
+
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({
+      mediaType: MediaType.MOVIE,
+      mediaId: 88103,
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.serverId, 2);
+    assert.strictEqual(res.body.rootFolder, '/routed');
   });
 });

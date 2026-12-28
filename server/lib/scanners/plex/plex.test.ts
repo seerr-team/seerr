@@ -343,7 +343,6 @@ function enableSonarr4k(): void {
       syncEnabled: true,
       preventSearch: false,
       tagRequests: false,
-      overrideRule: [],
       externalUrl: '',
     } satisfies SonarrSettings,
   ];

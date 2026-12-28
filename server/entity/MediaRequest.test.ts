@@ -40,6 +40,7 @@ const externalApiGetMock = mock.method(
     return {
       id: tmdbId,
       external_ids: {},
+      genres: [],
       keywords: endpoint.startsWith('/movie')
         ? { keywords: [] }
         : {

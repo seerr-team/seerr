@@ -27,8 +27,13 @@ import type {
   MediaRequestBody,
   RequestResultsResponse,
 } from '@server/interfaces/api/requestInterfaces';
-import overrideRules from '@server/lib/overrideRules';
 import { Permission } from '@server/lib/permissions';
+import { buildMediaContext } from '@server/lib/routing/buildMediaContext';
+import {
+  resolveRouting,
+  routedOptions,
+  routingCoverage,
+} from '@server/lib/routing/resolveRouting';
 import type { RequestOverrideValues } from '@server/lib/serviceDefaults';
 import {
   isAnimeMedia,
@@ -500,14 +505,19 @@ const editedOverrides = async (
   const serviceId =
     body.serverId === undefined ? request.serverId : body.serverId;
 
-  const { covered } = await overrideRules({
-    mediaType: request.type,
-    is4k: request.is4k,
-    tmdbMedia,
-    requestUser,
-    tags: body.tags,
-    serviceId,
-  });
+  const routingResult = await resolveRouting(
+    request.type === MediaType.MOVIE ? 'movie' : 'tv',
+    request.is4k,
+    buildMediaContext(tmdbMedia, requestUser.id)
+  );
+  const covered = routingCoverage(
+    routedOptions({
+      result: routingResult,
+      mediaType: request.type,
+      is4k: request.is4k,
+      serviceId,
+    })
+  );
 
   return stripDefaultOverrides({
     mediaType: request.type,

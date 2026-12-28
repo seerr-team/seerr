@@ -15,6 +15,7 @@ import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import type { MediaRequest } from '@server/entity/MediaRequest';
 import type SeasonRequest from '@server/entity/SeasonRequest';
 import type { NonFunctionProperties } from '@server/interfaces/api/common';
+import type { RoutingPreviewResult } from '@server/interfaces/api/routingRulesetInterfaces';
 import type { QuotaResponse } from '@server/interfaces/api/userInterfaces';
 import { Permission } from '@server/lib/permissions';
 import type { TvDetails } from '@server/models/Tv';
@@ -94,6 +95,12 @@ const TvRequestModal = ({
     user &&
       (!requestOverrides?.user?.id || hasPermission(Permission.MANAGE_USERS))
       ? `/api/v1/user/${requestOverrides?.user?.id ?? user.id}/quota`
+      : null
+  );
+
+  const { data: routingPreview } = useSWR<RoutingPreviewResult>(
+    data && !editRequest
+      ? `/api/v1/routingRuleset/preview?tmdbId=${tmdbId}&mediaType=tv&is4k=${is4k}&userId=${requestOverrides?.user?.id ?? user?.id}`
       : null
   );
 
@@ -740,15 +747,14 @@ const TvRequestModal = ({
       ) && (
         <AdvancedRequester
           type="tv"
-          tmdbId={tmdbId}
           is4k={is4k}
           isAnime={data?.keywords.some(
             (keyword) => keyword.id === ANIME_KEYWORD_ID
           )}
           quota={quota}
+          routingPreview={editRequest ? undefined : routingPreview}
           onChange={(overrides) => setRequestOverrides(overrides)}
           requestUser={editRequest?.requestedBy}
-          requestId={editRequest?.id}
           defaultOverrides={
             editRequest
               ? {

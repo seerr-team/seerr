@@ -4,7 +4,7 @@ import Issue from '@server/entity/Issue';
 import IssueComment from '@server/entity/IssueComment';
 import Media from '@server/entity/Media';
 import { MediaRequest } from '@server/entity/MediaRequest';
-import OverrideRule from '@server/entity/OverrideRule';
+import RoutingRuleset from '@server/entity/RoutingRuleset';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { Session } from '@server/entity/Session';
@@ -31,7 +31,7 @@ const entities = [
   IssueComment,
   Media,
   MediaRequest,
-  OverrideRule,
+  RoutingRuleset,
   Season,
   SeasonRequest,
   Session,
