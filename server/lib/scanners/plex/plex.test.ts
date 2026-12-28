@@ -22,13 +22,13 @@ import MediaRequest from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
-import availabilitySync from '@server/lib/availabilitySync';
-import { plexFullScanner } from '@server/lib/scanners/plex';
 import type {
   Library,
   RadarrSettings,
   SonarrSettings,
-} from '@server/lib/settings';
+} from '@server/interfaces/settings';
+import availabilitySync from '@server/lib/availabilitySync';
+import { plexFullScanner } from '@server/lib/scanners/plex';
 import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 import { runWithMockTimers } from '@server/test/runWithMockTimers';

@@ -1,10 +1,10 @@
 import { MediaType } from '@server/constants/media';
+import type { SonarrSettings } from '@server/interfaces/settings';
 import {
   resolveService,
   resolveServiceDefaults,
   stripDefaultOverrides,
 } from '@server/lib/serviceDefaults';
-import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';

@@ -6,7 +6,8 @@ import type {
   TmdbTvSeasonResult,
 } from '@server/api/themoviedb/interfaces';
 import Tvdb from '@server/api/tvdb';
-import { MetadataProviderType, getSettings } from '@server/lib/settings';
+import { MetadataProviderType } from '@server/interfaces/settings';
+import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 
 export const getMetadataProvider = async (

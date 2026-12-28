@@ -21,8 +21,9 @@ import {
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
+import { MetadataProviderType } from '@server/interfaces/settings';
 import { Permission } from '@server/lib/permissions';
-import { MetadataProviderType, getSettings } from '@server/lib/settings';
+import { getSettings } from '@server/lib/settings';
 import { setupTestDb } from '@server/test/db';
 
 const EMPTY_SEASON = 4;
