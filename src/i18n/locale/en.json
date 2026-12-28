@@ -559,7 +559,7 @@
   "components.RequestModal.AdvancedRequester.rootfolder": "Root Folder",
   "components.RequestModal.AdvancedRequester.routingApplied": "A routing rule is overriding the default settings for this request.",
   "components.RequestModal.AdvancedRequester.routingDeclined": "This request will be automatically declined by a routing rule.",
-  "components.RequestModal.AdvancedRequester.routingDeclinedOverride": "This request is routed to be automatically declined. If you proceed, it will use the options selected above instead.",
+  "components.RequestModal.AdvancedRequester.routingDeclinedOverride": "This request is routed to be automatically declined. If you proceed, it will use the options selected below instead.",
   "components.RequestModal.AdvancedRequester.selecttags": "Select tags",
   "components.RequestModal.AdvancedRequester.tags": "Tags",
   "components.RequestModal.QuotaDisplay.allowedRequests": "You are allowed to request <strong>{limit}</strong> {type}{days, plural, =0 {} one { every day} other { every <strong>{days}</strong> days}}.",

@@ -54,7 +54,7 @@ const messages = defineMessages('components.RequestModal.AdvancedRequester', {
   routingDeclined:
     'This request will be automatically declined by a routing rule.',
   routingDeclinedOverride:
-    'This request is routed to be automatically declined. If you proceed, it will use the options selected above instead.',
+    'This request is routed to be automatically declined. If you proceed, it will use the options selected below instead.',
   routingApplied:
     'A routing rule is overriding the default settings for this request.',
   overridden: 'Overridden',

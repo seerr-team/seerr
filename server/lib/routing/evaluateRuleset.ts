@@ -74,7 +74,11 @@ function compareScalarMembership(
 ): boolean {
   if (contextValue === undefined) return false;
   const matched = targetValues.includes(contextValue);
-  return operator === '==' ? matched : operator === '!=' ? !matched : false;
+  return operator === '==' || operator === 'contains'
+    ? matched
+    : operator === '!=' || operator === 'not_contains'
+      ? !matched
+      : false;
 }
 
 type FieldEvaluator = (
