@@ -6008,7 +6008,7 @@ paths:
       description: Returns a list of TV shows in a JSON object.
       tags:
         - search
-      parameters:
+      parameters: &tvDiscoverFilters
         - in: query
           name: page
           schema:
@@ -6159,33 +6159,7 @@ paths:
       description: Returns a list of TV shows restricted to the TMDB anime keyword in a JSON object. Accepts the same filters as /discover/tv.
       tags:
         - search
-      parameters:
-        - in: query
-          name: page
-          schema:
-            type: number
-            example: 1
-            default: 1
-        - in: query
-          name: language
-          schema:
-            type: string
-            example: ja
-        - in: query
-          name: genre
-          schema:
-            type: string
-            example: 18
-        - in: query
-          name: keywords
-          schema:
-            type: string
-            example: 1,2
-        - in: query
-          name: sortBy
-          schema:
-            type: string
-            example: popularity.desc
+      parameters: *tvDiscoverFilters
       responses:
         '200':
           description: Results
