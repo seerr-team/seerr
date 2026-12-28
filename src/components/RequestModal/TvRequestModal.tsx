@@ -277,7 +277,11 @@ const TvRequestModal = ({
         return [
           ...requestedSeasons,
           ...request.seasons
-            .filter((season) => !editingSeasons.includes(season.seasonNumber))
+            .filter(
+              (season) =>
+                season.status !== MediaRequestStatus.COMPLETED &&
+                !editingSeasons.includes(season.seasonNumber)
+            )
             .map((sr) => sr.seasonNumber),
         ];
       }, [] as number[]);
