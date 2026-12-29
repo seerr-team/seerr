@@ -21,6 +21,7 @@ import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { getHostname } from '@server/utils/getHostname';
+import { MoreThan } from 'typeorm';
 
 class AvailabilitySync {
   public running = false;
@@ -506,7 +507,6 @@ class AvailabilitySync {
   }
 
   private async *loadAvailableMediaPaginated(pageSize: number) {
-    let offset = 0;
     const mediaRepository = getRepository(Media);
     const whereOptions = [
       { status: MediaStatus.AVAILABLE },
@@ -519,15 +519,21 @@ class AvailabilitySync {
       { seasons: { status4k: MediaStatus.PARTIALLY_AVAILABLE } },
     ];
 
+    // The sync drops rows out of this filter as it pages, so an offset would skip rows
+    let lastId = 0;
     let mediaPage: Media[];
 
     do {
-      yield* (mediaPage = await mediaRepository.find({
-        where: whereOptions,
-        skip: offset,
+      mediaPage = await mediaRepository.find({
+        where: whereOptions.map((where) => ({
+          ...where,
+          id: MoreThan(lastId),
+        })),
+        order: { id: 'ASC' },
         take: pageSize,
-      }));
-      offset += pageSize;
+      });
+      yield* mediaPage;
+      lastId = mediaPage.at(-1)?.id ?? lastId;
     } while (mediaPage.length > 0);
   }
 
