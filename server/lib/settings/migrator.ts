@@ -1,5 +1,6 @@
 import type { AllSettings } from '@server/lib/settings';
 import logger from '@server/logger';
+import { writeFileAtomic } from '@server/utils/writeFileAtomic';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -20,7 +21,10 @@ export const runMigrations = async (
     } catch {
       /* empty */
     }
-    await fs.writeFile(BACKUP_PATH, JSON.stringify(settings, undefined, ' '));
+    await writeFileAtomic(
+      BACKUP_PATH,
+      JSON.stringify(settings, undefined, ' ')
+    );
 
     const migrations = (await fs.readdir(migrationsDir)).filter(
       (file) => file.endsWith('.js') || file.endsWith('.ts')
@@ -66,7 +70,7 @@ export const runMigrations = async (
     if (settingsBefore !== settingsAfter) {
       // a migration occured
       // we check that the new config will be saved
-      await fs.writeFile(
+      await writeFileAtomic(
         SETTINGS_PATH,
         JSON.stringify(migrated, undefined, ' ')
       );
@@ -78,7 +82,7 @@ export const runMigrations = async (
     } else if (oldBackup) {
       // no migration occured
       // we save the old backup (to avoid settings.json and settings.old.json being the same)
-      await fs.writeFile(BACKUP_PATH, oldBackup.toString());
+      await writeFileAtomic(BACKUP_PATH, oldBackup.toString());
     }
   } catch (e) {
     // we stop Seerr if the migration failed
