@@ -488,6 +488,7 @@
   "components.RequestBlock.decline": "Decline Request",
   "components.RequestBlock.delete": "Delete Request",
   "components.RequestBlock.edit": "Edit Request",
+  "components.RequestBlock.failedretry": "Something went wrong while retrying the request.",
   "components.RequestBlock.languageprofile": "Language Profile",
   "components.RequestBlock.lastmodifiedby": "Last Modified By",
   "components.RequestBlock.profilechanged": "Quality Profile",
