@@ -95,8 +95,8 @@ const IssueDetails = () => {
   const { mediaUrl, mediaUrl4k } = useDeepLinks({
     mediaUrl: data?.mediaInfo?.mediaUrl,
     mediaUrl4k: data?.mediaInfo?.mediaUrl4k,
-    iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
-    iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
+    plexAppUrl: data?.mediaInfo?.plexAppUrl,
+    plexAppUrl4k: data?.mediaInfo?.plexAppUrl4k,
   });
 
   const CommentSchema = Yup.object().shape({
