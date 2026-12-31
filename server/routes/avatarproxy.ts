@@ -4,13 +4,21 @@ import { User } from '@server/entity/User';
 import ImageProxy from '@server/lib/imageproxy';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
+import { DEFAULT_AVATAR_PATH } from '@server/utils/avatar';
 import { getHostname } from '@server/utils/getHostname';
 import axios from 'axios';
 import { Router } from 'express';
 import gravatarUrl from 'gravatar-url';
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 const router = Router();
+
+const defaultAvatarFile = path.join(
+  __dirname,
+  '../../public',
+  DEFAULT_AVATAR_PATH
+);
 
 let _avatarImageProxy: ImageProxy | null = null;
 
@@ -19,6 +27,12 @@ function initAvatarImageProxy() {
     _avatarImageProxy = new ImageProxy('avatar', '');
   }
   return _avatarImageProxy;
+}
+
+function getFallbackAvatarUrl(email?: string): string | undefined {
+  return getSettings().main.gravatarEnabled
+    ? gravatarUrl(email || 'none', { default: 'mm', size: 200 })
+    : undefined;
 }
 
 function getJellyfinAvatarUrl(userId: string) {
@@ -75,7 +89,7 @@ export async function checkAvatarChanged(
     await avatarImageCache.clearCachedImage(jellyfinAvatarUrl);
     const imageData = await avatarImageCache.getImage(
       jellyfinAvatarUrl,
-      gravatarUrl(user.email || 'none', { default: 'mm', size: 200 })
+      getFallbackAvatarUrl(user.email)
     );
 
     const newHash = computeImageHash(imageData.imageBuffer);
@@ -119,15 +133,20 @@ router.get('/:jellyfinUserId', async (req, res, next) => {
       where: { jellyfinUserId: req.params.jellyfinUserId },
     });
 
-    const fallbackUrl = gravatarUrl(user?.email || 'none', {
-      default: 'mm',
-      size: 200,
-    });
+    const fallbackUrl = getFallbackAvatarUrl(user?.email);
 
     const jellyfinAvatarUrl = getJellyfinAvatarUrl(req.params.jellyfinUserId);
 
     let imageData;
-    if (user?.avatarVersion) {
+    if (!fallbackUrl) {
+      imageData = user?.avatarVersion
+        ? await avatarImageCache.getImage(jellyfinAvatarUrl).catch(() => null)
+        : null;
+
+      if (!imageData || imageData.meta.extension === 'json') {
+        return res.sendFile(defaultAvatarFile);
+      }
+    } else if (user?.avatarVersion) {
       imageData = await avatarImageCache.getImage(
         jellyfinAvatarUrl,
         fallbackUrl

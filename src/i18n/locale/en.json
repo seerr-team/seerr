@@ -1035,6 +1035,8 @@
   "components.Settings.SettingsMain.general": "General",
   "components.Settings.SettingsMain.generalsettings": "General Settings",
   "components.Settings.SettingsMain.generalsettingsDescription": "Configure global and default settings for Seerr.",
+  "components.Settings.SettingsMain.gravatarEnabled": "Enable Gravatar",
+  "components.Settings.SettingsMain.gravatarEnabledTip": "Use Gravatar for users without a media server avatar.",
   "components.Settings.SettingsMain.hideAvailable": "Hide Available Media",
   "components.Settings.SettingsMain.hideAvailableTip": "Hide available media from the discover pages but not search results",
   "components.Settings.SettingsMain.hideBlocklisted": "Hide Blocklisted Items",

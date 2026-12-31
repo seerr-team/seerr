@@ -274,6 +274,9 @@ components:
         versionCheck:
           type: boolean
           example: false
+        gravatarEnabled:
+          type: boolean
+          example: true
     NetworkSettings:
       type: object
       properties:

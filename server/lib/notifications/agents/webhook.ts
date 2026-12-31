@@ -3,6 +3,7 @@ import { MediaStatus } from '@server/constants/media';
 import type { NotificationAgentWebhook } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
+import { resolveAvatar } from '@server/utils/avatar';
 import axios from 'axios';
 import { get } from 'lodash';
 import { Notification, hasNotificationType } from '..';
@@ -22,7 +23,8 @@ const KeyMap: Record<string, string | KeyMapFunction> = {
   image: 'image',
   notifyuser_username: 'notifyUser.displayName',
   notifyuser_email: 'notifyUser.email',
-  notifyuser_avatar: 'notifyUser.avatar',
+  notifyuser_avatar: (payload) =>
+    resolveAvatar(payload.notifyUser?.avatar ?? ''),
   notifyuser_settings_discordIds: 'notifyUser.settings.discordIds',
   notifyuser_settings_telegramChatId: 'notifyUser.settings.telegramChatId',
   media_imdbid: 'media.imdbId',
@@ -41,7 +43,8 @@ const KeyMap: Record<string, string | KeyMapFunction> = {
   requestedBy_jellyfinUserId: 'request.requestedBy.jellyfinUserId',
   requestedBy_username: 'request.requestedBy.displayName',
   requestedBy_email: 'request.requestedBy.email',
-  requestedBy_avatar: 'request.requestedBy.avatar',
+  requestedBy_avatar: (payload) =>
+    resolveAvatar(payload.request?.requestedBy?.avatar ?? ''),
   requestedBy_settings_discordIds: 'request.requestedBy.settings.discordIds',
   requestedBy_settings_telegramChatId:
     'request.requestedBy.settings.telegramChatId',
@@ -52,13 +55,15 @@ const KeyMap: Record<string, string | KeyMapFunction> = {
     payload.issue ? IssueStatus[payload.issue.status] : '',
   reportedBy_username: 'issue.createdBy.displayName',
   reportedBy_email: 'issue.createdBy.email',
-  reportedBy_avatar: 'issue.createdBy.avatar',
+  reportedBy_avatar: (payload) =>
+    resolveAvatar(payload.issue?.createdBy?.avatar ?? ''),
   reportedBy_settings_discordIds: 'issue.createdBy.settings.discordIds',
   reportedBy_settings_telegramChatId: 'issue.createdBy.settings.telegramChatId',
   comment_message: 'comment.message',
   commentedBy_username: 'comment.user.displayName',
   commentedBy_email: 'comment.user.email',
-  commentedBy_avatar: 'comment.user.avatar',
+  commentedBy_avatar: (payload) =>
+    resolveAvatar(payload.comment?.user?.avatar ?? ''),
   commentedBy_settings_discordIds: 'comment.user.settings.discordIds',
   commentedBy_settings_telegramChatId: 'comment.user.settings.telegramChatId',
 };

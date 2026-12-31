@@ -551,10 +551,8 @@ router.put<
 
     const updatedUsers = await Promise.all(
       users.map(async (user) => {
-        return userRepository.save(<User>{
-          ...user,
-          ...{ permissions: req.body.permissions },
-        });
+        user.permissions = req.body.permissions;
+        return userRepository.save(user);
       })
     );
 

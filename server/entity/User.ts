@@ -9,6 +9,7 @@ import { Permission, hasPermission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { DbAwareColumn, resolveDbType } from '@server/utils/DbColumnHelper';
+import { resolveAvatar } from '@server/utils/avatar';
 import { AfterDate } from '@server/utils/dateHelpers';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
@@ -176,6 +177,9 @@ export class User {
         .filter((k) => showFiltered || !User.filteredFields.includes(k))
         .map((k) => ({ [k]: this[k] }))
     );
+    if (filtered.avatar) {
+      filtered.avatar = resolveAvatar(filtered.avatar);
+    }
     if (filtered.settings) {
       filtered.settings = Object.assign(
         {},
@@ -194,7 +198,8 @@ export class User {
       {},
       ...(Object.keys(this) as (keyof User)[])
         .filter((k) => !User.serializationExcludedFields.includes(k))
-        .map((k) => ({ [k]: this[k] }))
+        .map((k) => ({ [k]: this[k] })),
+      this.avatar && { avatar: resolveAvatar(this.avatar) }
     );
   }
 

@@ -84,3 +84,9 @@ This setting is **disabled** by default.
 When enabled, users will be able to submit requests for specific seasons of TV series. If disabled, users will only be able to submit requests for all unavailable seasons.
 
 This setting is **enabled** by default.
+
+## Enable Gravatar
+
+When enabled, users without a media server avatar are shown their [Gravatar](https://gravatar.com) image. When disabled, a default avatar is used and no requests are made to Gravatar.
+
+This setting is **enabled** by default.

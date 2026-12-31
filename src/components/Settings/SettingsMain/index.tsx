@@ -79,6 +79,8 @@ const messages = defineMessages('components.Settings.SettingsMain', {
     'Base URL for YouTube videos if a self-hosted YouTube instance is used.',
   versionCheck: 'Version Check',
   versionCheckTip: 'Automatically check for new versions on GitHub.',
+  gravatarEnabled: 'Enable Gravatar',
+  gravatarEnabledTip: 'Use Gravatar for users without a media server avatar.',
   validationUrl: 'You must provide a valid URL',
 });
 
@@ -183,6 +185,7 @@ const SettingsMain = () => {
             cacheImages: data?.cacheImages,
             youtubeUrl: data?.youtubeUrl,
             versionCheck: data?.versionCheck,
+            gravatarEnabled: data?.gravatarEnabled,
           }}
           enableReinitialize
           validationSchema={MainSettingsSchema}
@@ -207,6 +210,7 @@ const SettingsMain = () => {
                 cacheImages: values.cacheImages,
                 youtubeUrl: values.youtubeUrl,
                 versionCheck: values?.versionCheck,
+                gravatarEnabled: values.gravatarEnabled,
               });
               mutate('/api/v1/settings/public');
               mutate('/api/v1/status?checkUpdateAvailable=false');
@@ -643,6 +647,29 @@ const SettingsMain = () => {
                       name="versionCheck"
                       onChange={() => {
                         setFieldValue('versionCheck', !values.versionCheck);
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="gravatarEnabled" className="checkbox-label">
+                    <span className="mr-2">
+                      {intl.formatMessage(messages.gravatarEnabled)}
+                    </span>
+                    <span className="label-tip">
+                      {intl.formatMessage(messages.gravatarEnabledTip)}
+                    </span>
+                  </label>
+                  <div className="form-input-area">
+                    <Field
+                      type="checkbox"
+                      id="gravatarEnabled"
+                      name="gravatarEnabled"
+                      onChange={() => {
+                        setFieldValue(
+                          'gravatarEnabled',
+                          !values.gravatarEnabled
+                        );
                       }}
                     />
                   </div>
