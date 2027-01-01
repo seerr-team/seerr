@@ -23,4 +23,12 @@
   rebaseWhen: 'conflicted',
   labels: ['dependencies'],
   minimumReleaseAge: '7 days',
+  hostRules: [
+    {
+      // Secrets are set on developer.mend.io
+      matchHost: 'dhi.io',
+      username: '{{ secrets.DHI_USERNAME }}',
+      password: '{{ secrets.DHI_TOKEN }}',
+    },
+  ],
 }

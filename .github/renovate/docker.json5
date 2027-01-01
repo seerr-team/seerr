@@ -11,5 +11,10 @@
       matchManagers: ['docker-compose'],
       pinDigests: false,
     },
+    {
+      // dhi.io has no release timestamps, so a minimum age would block every update
+      matchPackageNames: ['dhi.io/**'],
+      minimumReleaseAge: '0',
+    },
   ],
 }
