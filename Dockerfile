@@ -1,4 +1,4 @@
-FROM dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944 AS base
+FROM dhi.io/node:22-alpine3.24-dev@sha256:6f1626d192929f297eef57e753173b26dc60e25bcb441f0c174017dae3b43434 AS base
 ARG SOURCE_DATE_EPOCH
 
 ENV PNPM_HOME="/pnpm"
@@ -25,7 +25,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store CYPRESS_INSTALL_BINARY=0 pnpm 
 
 RUN pnpm build
 
-FROM dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944
+FROM dhi.io/node:22-alpine3.24-dev@sha256:6f1626d192929f297eef57e753173b26dc60e25bcb441f0c174017dae3b43434
 ARG SOURCE_DATE_EPOCH
 ARG COMMIT_TAG
 ENV NODE_ENV=production
