@@ -8,6 +8,14 @@ To report a security issue, please use the GitHub Security Advisory ["Report a V
 
 **Please do not report security vulnerabilities through public GitHub issues, discussions, or Discord.**
 
+## Out of Scope
+
+We don't consider the following a security vulnerability, and reports about it will be closed.
+
+- **Taking over an instance that hasn't finished setup.** The setup wizard is unauthenticated by design, like the first-run wizard of Jellyfin and other self-hosted software. Exposing Seerr before an admin account is configured is the same risk as with any of them, and administrators are expected to finish setup first. This also applies when an administrator deletes `settings.json` or restores a backup without it, because Seerr then runs setup again.
+
+Seerr never deletes `settings.json` on its own, and a remote user should never be able to. If you find a way for an attacker to delete it or force a configured instance back into setup, that is a vulnerability and you should report it.
+
 ## AI Assistance Notice
 
 > [!IMPORTANT]

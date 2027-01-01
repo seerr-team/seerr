@@ -50,6 +50,10 @@ pg_dump -U <database_user> -d <database_name> -f /tmp/seerr_db.sql
 
 ### Restore
 
+:::warning
+If you restore the database without `settings.json`, Seerr will run setup again. The setup page doesn't require a login, so finish it before exposing Seerr to the internet.
+:::
+
 #### SQLite
 
 After restoring your `db/db.sqlite3` file and, optionally, the `settings.json` file, the `config` folder structure should look like this:
