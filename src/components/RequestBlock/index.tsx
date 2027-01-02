@@ -4,10 +4,13 @@ import CachedImage from '@app/components/Common/CachedImage';
 import Tooltip from '@app/components/Common/Tooltip';
 import RequestModal from '@app/components/RequestModal';
 import useRequestOverride from '@app/hooks/useRequestOverride';
-import { useUser } from '@app/hooks/useUser';
+import useToasts from '@app/hooks/useToasts';
+import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
+import { formatFailureReason } from '@app/utils/requestFailureHelpers';
 import {
+  ArrowPathIcon,
   CalendarIcon,
   CheckIcon,
   EyeIcon,
@@ -38,6 +41,7 @@ const messages = defineMessages('components.RequestBlock', {
   decline: 'Decline Request',
   edit: 'Edit Request',
   delete: 'Delete Request',
+  failedretry: 'Something went wrong while retrying the request.',
 });
 
 interface RequestBlockProps {
@@ -46,8 +50,9 @@ interface RequestBlockProps {
 }
 
 const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
-  const { user } = useUser();
+  const { user, hasPermission } = useUser();
   const intl = useIntl();
+  const { addToast } = useToasts();
   const [isUpdating, setIsUpdating] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const { profile, rootFolder, server, languageProfile } =
@@ -74,6 +79,26 @@ const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
     }
 
     setIsUpdating(false);
+  };
+
+  const retryRequest = async () => {
+    setIsUpdating(true);
+
+    try {
+      await axios.post(`/api/v1/request/${request.id}/retry`);
+
+      if (onUpdate) {
+        onUpdate();
+        mutate('/api/v1/request/count');
+      }
+    } catch {
+      addToast(intl.formatMessage(messages.failedretry), {
+        autoDismiss: true,
+        appearance: 'error',
+      });
+    } finally {
+      setIsUpdating(false);
+    }
   };
 
   return (
@@ -188,6 +213,19 @@ const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
                 </Tooltip>
               </>
             )}
+            {request.status === MediaRequestStatus.FAILED &&
+              hasPermission(Permission.MANAGE_REQUESTS) && (
+                <Tooltip content={intl.formatMessage(globalMessages.retry)}>
+                  <Button
+                    buttonType="primary"
+                    className="mr-1"
+                    onClick={() => retryRequest()}
+                    disabled={isUpdating}
+                  >
+                    <ArrowPathIcon className="icon-sm" />
+                  </Button>
+                </Tooltip>
+              )}
             {request.status !== MediaRequestStatus.PENDING && (
               <Tooltip content={intl.formatMessage(messages.delete)}>
                 <Button
@@ -225,9 +263,17 @@ const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
                 </Badge>
               )}
               {request.status === MediaRequestStatus.FAILED && (
-                <Badge badgeType="danger">
-                  {intl.formatMessage(globalMessages.failed)}
-                </Badge>
+                <Tooltip
+                  content={formatFailureReason(
+                    intl,
+                    request.type,
+                    request.failureReason
+                  )}
+                >
+                  <Badge badgeType="danger">
+                    {intl.formatMessage(globalMessages.failed)}
+                  </Badge>
+                </Tooltip>
               )}
               {request.status === MediaRequestStatus.COMPLETED && (
                 <Badge badgeType="success">
