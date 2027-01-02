@@ -144,6 +144,20 @@ Object.defineProperty(PlexAPI.prototype, 'getChildrenMetadata', {
   configurable: true,
 });
 
+// wraps errors like the Servarr clients do, with a test's Error('404') standing for a 404 response
+async function servarrCall<T>(
+  failure: string,
+  call: () => Promise<T>
+): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    throw new Error(`${failure}: ${e.message}`, {
+      cause: e.message === '404' ? { response: { status: 404 } } : e,
+    });
+  }
+}
+
 // --- Mock SonarrAPI ---
 let getSeriesByIdImpl: (id: number) => Promise<SonarrSeries> = async () => {
   throw new Error('404');
@@ -151,7 +165,10 @@ let getSeriesByIdImpl: (id: number) => Promise<SonarrSeries> = async () => {
 
 Object.defineProperty(SonarrAPI.prototype, 'getSeriesById', {
   get() {
-    return async (id: number) => getSeriesByIdImpl(id);
+    return async (id: number) =>
+      servarrCall('[Sonarr] Failed to retrieve series by ID', () =>
+        getSeriesByIdImpl(id)
+      );
   },
   set() {},
   configurable: true,
@@ -164,7 +181,8 @@ let getMovieImpl: (id: number) => Promise<RadarrMovie> = async () => {
 
 Object.defineProperty(RadarrAPI.prototype, 'getMovie', {
   get() {
-    return async ({ id }: { id: number }) => getMovieImpl(id);
+    return async ({ id }: { id: number }) =>
+      servarrCall('[Radarr] Failed to retrieve movie', () => getMovieImpl(id));
   },
   set() {},
   configurable: true,
@@ -1285,6 +1303,130 @@ describe('AvailabilitySync', () => {
       );
     });
 
+    it('should mark seasons DELETED when another title has the same externalServiceId on a second standard instance', async () => {
+      configurePlex();
+      configureSonarr([{ syncEnabled: true }, { syncEnabled: true }]);
+
+      const mediaRepository = getRepository(Media);
+
+      // saved first so it syncs first and caches the first instance's series 42
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 3100,
+          tvdbId: 81189,
+          mediaType: MediaType.TV,
+          status: MediaStatus.AVAILABLE,
+          externalServiceId: 42,
+          serviceId: 0,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 3101,
+          tvdbId: 73255,
+          mediaType: MediaType.TV,
+          status: MediaStatus.AVAILABLE,
+          externalServiceId: 42,
+          serviceId: 1,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      // each title probes the first instance and then the second, and only the
+      // first still has a series at 42
+      let sonarrCall = 0;
+      getSeriesByIdImpl = async (id: number) => {
+        sonarrCall += 1;
+        if (id !== 42 || sonarrCall % 2 === 0) {
+          throw new Error('404');
+        }
+        return {
+          tvdbId: 81189,
+          id: 42,
+          title: 'Breaking Bad',
+          titleSlug: 'breaking-bad',
+          monitored: true,
+          statistics: {
+            episodeFileCount: 10,
+            totalEpisodeCount: 10,
+            episodeCount: 10,
+            percentOfEpisodes: 100,
+            sizeOnDisk: 0,
+            seasonCount: 1,
+          },
+          seasons: fakeSonarrSeasons(1, { 1: 10 }),
+        } as unknown as SonarrSeries;
+      };
+
+      await availabilitySync.run();
+
+      const kept = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 3100 },
+        relations: ['seasons'],
+      });
+      const removed = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 3101 },
+        relations: ['seasons'],
+      });
+
+      assert.strictEqual(kept.seasons[0].status, MediaStatus.AVAILABLE);
+      assert.strictEqual(
+        removed.seasons[0].status,
+        MediaStatus.DELETED,
+        "A season deleted from its origin instance must not be kept available by another title's series"
+      );
+    });
+
+    it('should not treat a refused connection to Sonarr as a deleted show', async () => {
+      configurePlex();
+      configureSonarr([{ syncEnabled: true }]);
+
+      const mediaRepository = getRepository(Media);
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 3200,
+          tvdbId: 81190,
+          mediaType: MediaType.TV,
+          status: MediaStatus.AVAILABLE,
+          externalServiceId: 100,
+          serviceId: 0,
+          seasons: [
+            new Season({
+              seasonNumber: 1,
+              status: MediaStatus.AVAILABLE,
+              status4k: MediaStatus.UNKNOWN,
+            }),
+          ],
+        })
+      );
+
+      getSeriesByIdImpl = async () => {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:4040');
+      };
+
+      await availabilitySync.run();
+
+      const updated = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 3200 },
+      });
+
+      assert.notStrictEqual(updated.status, MediaStatus.DELETED);
+      assert.strictEqual(updated.externalServiceId, 100);
+    });
+
     it('should assume season exists when getChildrenMetadata fails for episodes (safe fallback)', async () => {
       configurePlex();
       configureSonarr([{ syncEnabled: true }]);
@@ -1915,6 +2057,35 @@ describe('AvailabilitySync', () => {
         MediaStatus.DELETED,
         'Movie deleted from its origin instance and Plex must not be kept alive by a colliding externalServiceId on another standard instance'
       );
+    });
+
+    it('should not treat a refused connection to Radarr as a deleted movie', async () => {
+      configurePlex();
+      configureRadarr([{ syncEnabled: true }]);
+
+      const mediaRepository = getRepository(Media);
+
+      const media = new Media();
+      media.tmdbId = 5100;
+      media.mediaType = MediaType.MOVIE;
+      media.status = MediaStatus.AVAILABLE;
+      media.externalServiceId = 300;
+      media.serviceId = 0;
+
+      await mediaRepository.save(media);
+
+      getMovieImpl = async () => {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:4040');
+      };
+
+      await availabilitySync.run();
+
+      const updated = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 5100 },
+      });
+
+      assert.strictEqual(updated.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(updated.externalServiceId, 300);
     });
   });
 
