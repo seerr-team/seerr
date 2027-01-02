@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - parallel:
           - name: Set up Node.js
-            uses: actions/setup-node@v7.1.0
+            uses: actions/setup-node@v7.2.0
             with:
               node-version-file: package.json
               package-manager-cache: false
@@ -61,7 +61,7 @@ jobs:
         run: pnpm gen-api-docs && pnpm build
 
       - name: Upload Build Artifact
-        uses: actions/upload-pages-artifact@v5.0.0
+        uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: gen-docs/build
 

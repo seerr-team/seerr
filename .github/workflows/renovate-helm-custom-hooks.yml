@@ -31,7 +31,7 @@ jobs:
               fetch-depth: 0
               persist-credentials: false
 
-          - uses: actions/create-github-app-token@v3.3.0
+          - uses: actions/create-github-app-token@v3.5.0
             id: app-token
             with:
               client-id: ${{ secrets.APP_SEERR_HELM_CLIENT_ID }}
@@ -105,7 +105,7 @@ jobs:
 
       - name: Ensure documentation is updated
         if: steps.list-changed.outputs.changed == 'true'
-        uses: docker://jnorwood/helm-docs:v1.14.2@sha256:7e562b49ab6b1dbc50c3da8f2dd6ffa8a5c6bba327b1c6335cc15ce29267979c
+        uses: docker://jnorwood/helm-docs:v1.16.1@sha256:2a582075b544e7cd3aa4d8aed78d3bd206b2e547ec5cb9c66ffb4cbde75f0525
 
       - name: Commit changes
         if: steps.list-changed.outputs.changed == 'true'

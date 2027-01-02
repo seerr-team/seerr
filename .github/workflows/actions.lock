@@ -6,41 +6,41 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'docker/build-push-action@v7.4.0'
         - 'docker/login-action@v4.8.0'
         - 'docker/metadata-action@v6.2.0'
         - 'docker/setup-buildx-action@v4.4.1'
-        - 'mikepenz/action-junit-report@v6.7.0'
+        - 'mikepenz/action-junit-report@v6.7.1'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.3'
+        - 'github/codeql-action@v4.39.7'
     '.github/workflows/conflict_labeler.yml':
         - 'eps1lon/actions-label-merge-conflict@v3.1.0'
     '.github/workflows/create-tag.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'pnpm/action-setup@v6.1.1'
-        - 'taiki-e/install-action@v2.90.1'
+        - 'taiki-e/install-action@v2.91.5'
     '.github/workflows/cypress.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
-        - 'cypress-io/github-action@v7.4.9'
+        - 'actions/setup-node@v7.2.0'
+        - 'cypress-io/github-action@v7.4.11'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/detect-duplicate.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/docs-deploy.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/deploy-pages@v5.0.1'
-        - 'actions/setup-node@v7.1.0'
-        - 'actions/upload-pages-artifact@v5.0.0'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-pages-artifact@v5.0.1'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/docs-link-check.yml':
         - 'actions/checkout@v7.0.1'
@@ -50,19 +50,19 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'azure/setup-helm@v5.0.1'
+        - 'azure/setup-helm@v5.1.0'
         - 'docker/login-action@v4.8.0'
-        - 'oras-project/setup-oras@v2.0.3'
-        - 'sigstore/cosign-installer@v4.1.3'
+        - 'oras-project/setup-oras@v2.0.5'
+        - 'sigstore/cosign-installer@v4.1.4'
     '.github/workflows/lint-helm-charts.yml':
         - 'actions/checkout@v7.0.1'
-        - 'azure/setup-helm@v5.0.1'
+        - 'azure/setup-helm@v5.1.0'
         - 'helm/chart-testing-action@v2.9.0'
     '.github/workflows/pr-validation.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
-        - 'actions/setup-node@v7.1.0'
-        - 'amannn/action-semantic-pull-request@v6.1.2'
+        - 'actions/setup-node@v7.2.0'
+        - 'amannn/action-semantic-pull-request@v6.1.4'
     '.github/workflows/preview.yml':
         - 'actions/checkout@v7.0.1'
         - 'docker/build-push-action@v7.4.0'
@@ -72,7 +72,7 @@ workflows:
     '.github/workflows/rebuild-issue-index.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/release.yml':
@@ -84,14 +84,14 @@ workflows:
         - 'docker/metadata-action@v6.2.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'orhun/git-cliff-action@v4.9.1'
-        - 'sigstore/cosign-installer@v4.1.3'
+        - 'sigstore/cosign-installer@v4.1.4'
     '.github/workflows/renovate-helm-custom-hooks.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.3.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'helm/chart-testing-action@v2.9.0'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.3'
+        - 'github/codeql-action@v4.39.7'
         - 'ossf/scorecard-action@v2.6.0'
     '.github/workflows/seerr-labeller.yml':
         - 'actions/github-script@v9.0.0'
@@ -100,13 +100,13 @@ workflows:
     '.github/workflows/test-docs.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/trivy-scan.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'aquasecurity/trivy-action@v0.36.0'
-        - 'github/codeql-action@v4.39.3'
+        - 'github/codeql-action@v4.39.7'
 dependencies:
     'actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae':
         ref: 'v5.0.5'
@@ -133,9 +133,9 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.3.0':
-        ref: 'v3.3.0'
-        commit: 'sha1-64ab729a6294000f5aa4a4bc0b73d1f32bc45510'
+    'actions/create-github-app-token@v3.5.0':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'actions/deploy-pages@v5.0.1':
@@ -153,9 +153,9 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'actions/setup-node@v7.1.0':
-        ref: 'v7.1.0'
-        commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
+    'actions/setup-node@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
     'actions/stale@v11.0.0':
@@ -163,9 +163,9 @@ dependencies:
         commit: 'sha1-4391f3da665fdf50b6810c1a66712fb9ba21aa93'
         owner_id: 44036562
         repo_id: 200437066
-    'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f':
-        ref: 'v7.0.0'
-        commit: 'sha1-bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a':
+        ref: 'v7.0.1'
+        commit: 'sha1-043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
         owner_id: 44036562
         repo_id: 192625955
     'actions/upload-artifact@v7.0.2':
@@ -173,16 +173,16 @@ dependencies:
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         owner_id: 44036562
         repo_id: 192625955
-    'actions/upload-pages-artifact@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-fc324d3547104276b827a68afc52ff2a11cc49c9'
+    'actions/upload-pages-artifact@v5.0.1':
+        ref: 'v5.0.1'
+        commit: 'sha1-184611a949513b20f61dfa428290541c8711cfdf'
         owner_id: 44036562
         repo_id: 496012378
         uses:
-            - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'amannn/action-semantic-pull-request@v6.1.2':
-        ref: 'v6.1.2'
-        commit: 'sha1-2252a14e810aa9b85c2d560bd7070c802206ecf6'
+            - 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
+    'amannn/action-semantic-pull-request@v6.1.4':
+        ref: 'v6.1.4'
+        commit: 'sha1-66e72920af32222769c386d81f89656ebcb6d6d5'
         owner_id: 4038316
         repo_id: 220418983
     'aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514':
@@ -214,14 +214,14 @@ dependencies:
         commit: 'sha1-c18668ad3cf93ea998bef934396af7bb5c839dc7'
         owner_id: 115962839
         repo_id: 846733598
-    'azure/setup-helm@v5.0.1':
-        ref: 'v5.0.1'
-        commit: 'sha1-9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310'
+    'azure/setup-helm@v5.1.0':
+        ref: 'v5.1.0'
+        commit: 'sha1-2f5e7bc67f1f9972ab16657bb795f36d8f04de0e'
         owner_id: 6844498
         repo_id: 210310251
-    'cypress-io/github-action@v7.4.9':
-        ref: 'v7.4.9'
-        commit: 'sha1-18016a55674bd02cabf197de5762a1710cb5577c'
+    'cypress-io/github-action@v7.4.11':
+        ref: 'v7.4.11'
+        commit: 'sha1-0e7f4b3b230a150d0d6fc4ab044a593e2c497601'
         owner_id: 8908513
         repo_id: 219649445
     'docker/build-push-action@v7.4.0':
@@ -249,9 +249,9 @@ dependencies:
         commit: 'sha1-0273be72a0bbd58fcd71d0d6c02c209b50d1e5e1'
         owner_id: 12292047
         repo_id: 248206495
-    'github/codeql-action@v4.39.3':
-        ref: 'v4.39.3'
-        commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
+    'github/codeql-action@v4.39.7':
+        ref: 'v4.39.7'
+        commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
     'helm/chart-testing-action@v2.9.0':
@@ -267,14 +267,14 @@ dependencies:
         commit: 'sha1-e7477775783ea5526144ba13e8db5eec57747ce8'
         owner_id: 74027027
         repo_id: 320929718
-    'mikepenz/action-junit-report@v6.7.0':
-        ref: 'v6.7.0'
-        commit: 'sha1-4a26df3e2ae132254ba12a53f65a388d0961e786'
+    'mikepenz/action-junit-report@v6.7.1':
+        ref: 'v6.7.1'
+        commit: 'sha1-a16be3a69023e9bd7e748ede768b3282ea7b30ce'
         owner_id: 1476232
         repo_id: 330384746
-    'oras-project/setup-oras@v2.0.3':
-        ref: 'v2.0.3'
-        commit: 'sha1-5e2f2482b30b0cb3e14e67f89a80c88c659a7c63'
+    'oras-project/setup-oras@v2.0.5':
+        ref: 'v2.0.5'
+        commit: 'sha1-7aaaa39a92a58d993bf61fb110ec1fe52ce4b965'
         owner_id: 81890686
         repo_id: 590286646
     'orhun/git-cliff-action@v4.9.1':
@@ -297,13 +297,13 @@ dependencies:
         commit: 'sha1-6f9f17788090df1f26f669e9d70d6ae9567deba6'
         owner_id: 71096353
         repo_id: 351211695
-    'sigstore/cosign-installer@v4.1.3':
-        ref: 'v4.1.3'
-        commit: 'sha1-756fe2d284c7292c4e9b62c8a28f1e5629c59532'
+    'sigstore/cosign-installer@v4.1.4':
+        ref: 'v4.1.4'
+        commit: 'sha1-881c63bd87e38389154debd8331404ce7ca8a3ab'
         owner_id: 71096353
         repo_id: 351211695
-    'taiki-e/install-action@v2.90.1':
-        ref: 'v2.90.1'
-        commit: 'sha1-c509219cf42fba86913069efd0ade2458c59337b'
+    'taiki-e/install-action@v2.91.5':
+        ref: 'v2.91.5'
+        commit: 'sha1-8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112'
         owner_id: 43724913
         repo_id: 442947557
