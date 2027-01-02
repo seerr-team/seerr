@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 import csurf from '@dr.pogodin/csurf';
 import PlexAPI from '@server/api/plexapi';
 import dataSource, { getRepository } from '@server/datasource';
