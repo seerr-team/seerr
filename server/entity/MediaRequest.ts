@@ -454,7 +454,7 @@ export class MediaRequest {
       const tmdbMediaShow = tmdbMedia as Awaited<
         ReturnType<typeof tmdb.getTvShow>
       >;
-      const { seasons: providerSeasons, tvdbNumbering } =
+      const { seasons: providerSeasons, numberingTvdbId } =
         await getProviderSeasons(tmdbMediaShow);
       let requestedSeasons =
         requestBody.seasons === 'all'
@@ -636,7 +636,8 @@ export class MediaRequest {
           tmdbMedia.external_ids.tvdb_id || media.tvdbId
             ? undefined
             : requestBody.tvdbId,
-        tvdbNumbering,
+        tvdbNumbering: numberingTvdbId != null,
+        numberingTvdbId,
       });
 
       await requestRepository.save(request);
@@ -767,6 +768,9 @@ export class MediaRequest {
 
   @Column({ type: 'boolean', nullable: true })
   public tvdbNumbering?: boolean | null;
+
+  @Column({ type: 'integer', nullable: true })
+  public numberingTvdbId?: number | null;
 
   constructor(init?: Partial<MediaRequest>) {
     Object.assign(this, init);

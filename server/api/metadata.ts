@@ -53,15 +53,21 @@ export const getTvMetadataProvider = async (
 
 export const getProviderSeasons = async (
   tmdbTv: TmdbTvDetails
-): Promise<{ seasons: TmdbTvSeasonResult[]; tvdbNumbering: boolean }> => {
+): Promise<{
+  seasons: TmdbTvSeasonResult[];
+  numberingTvdbId: number | null;
+}> => {
   const metadataProvider = await getTvMetadataProvider(tmdbTv);
 
   if (metadataProvider instanceof TheMovieDb) {
-    return { seasons: tmdbTv.seasons, tvdbNumbering: false };
+    return { seasons: tmdbTv.seasons, numberingTvdbId: null };
   }
 
   const { show, tvdbSeasons } =
     await metadataProvider.getTvShowWithSeasonSource({ tvId: tmdbTv.id });
 
-  return { seasons: show.seasons, tvdbNumbering: tvdbSeasons };
+  return {
+    seasons: show.seasons,
+    numberingTvdbId: tvdbSeasons ? (show.external_ids.tvdb_id ?? null) : null,
+  };
 };

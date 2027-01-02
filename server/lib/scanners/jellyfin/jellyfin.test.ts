@@ -600,4 +600,57 @@ describe('Jellyfin Scanner', () => {
       );
     });
   });
+
+  it('reads a mapped season from the library season it maps to', async () => {
+    configureJellyfinWithLibrary();
+
+    const mediaRepository = getRepository(Media);
+    await mediaRepository.save(
+      new Media({
+        tmdbId: 5010,
+        mediaType: MediaType.TV,
+        status: MediaStatus.PROCESSING,
+        seasons: [
+          new Season({
+            seasonNumber: 1,
+            dispatchedSeasonNumber: 2,
+            status: MediaStatus.PROCESSING,
+            status4k: MediaStatus.UNKNOWN,
+          }),
+        ],
+      })
+    );
+
+    getTvShowImpl = async () => fakeTmdbShow(5010);
+
+    getLibraryContentsImpl = async (id: string) =>
+      id === 'test-library-id'
+        ? [fakeJellyfinSeriesItem('jf-alias-show-id')]
+        : [];
+
+    getItemDataImpl = async (id: string) =>
+      id === 'jf-alias-show-id'
+        ? fakeJellyfinShowMetadata('jf-alias-show-id', '5010')
+        : undefined;
+
+    getSeasonsImpl = async (seriesID: string) =>
+      seriesID === 'jf-alias-show-id'
+        ? [fakeJellyfinSeason(2, 'jf-alias-s2-id')]
+        : [];
+
+    getEpisodesImpl = async (_seriesID: string, seasonID: string) =>
+      seasonID === 'jf-alias-s2-id' ? fakeJellyfinEpisodes(10) : [];
+
+    await runWithMockTimers(() => jellyfinFullScanner.run());
+
+    const updated = await mediaRepository.findOneOrFail({
+      where: { tmdbId: 5010 },
+      relations: ['seasons'],
+    });
+
+    assert.strictEqual(
+      updated.seasons.find((season) => season.seasonNumber === 1)?.status,
+      MediaStatus.AVAILABLE
+    );
+  });
 });
