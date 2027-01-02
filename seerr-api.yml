@@ -271,6 +271,12 @@ components:
         enableSpecialEpisodes:
           type: boolean
           example: false
+        ignoredPathPatterns:
+          type: array
+          description: Regular expressions for Plex/Jellyfin file paths to ignore during scans and availability sync. Invalid or unsafe patterns are dropped when saving.
+          items:
+            type: string
+          example: ['placeholders/']
         versionCheck:
           type: boolean
           example: false
