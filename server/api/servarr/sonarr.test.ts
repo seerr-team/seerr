@@ -246,3 +246,16 @@ describe('SonarrAPI getSeriesByTvdbId', () => {
     });
   });
 });
+
+describe('SonarrAPI getSeriesByTmdbId', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('returns null instead of throwing when the lookup fails', async () => {
+    const sonarr = buildSonarr();
+    mock.method(getAxios(sonarr), 'get', async () => {
+      throw new Error('connect ECONNREFUSED');
+    });
+
+    assert.strictEqual(await sonarr.getSeriesByTmdbId(87012), null);
+  });
+});

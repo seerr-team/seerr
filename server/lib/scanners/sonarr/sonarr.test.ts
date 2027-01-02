@@ -44,6 +44,24 @@ Object.defineProperty(SonarrAPI.prototype, 'getLibrarySeriesByTvdbId', {
   configurable: true,
 });
 
+function sonarrNotFound(): Error {
+  return new Error(
+    '[Sonarr] Failed to retrieve series by ID: Request failed with status code 404',
+    { cause: { response: { status: 404 } } }
+  );
+}
+
+let getSeriesByIdImpl: (id: number) => Promise<SonarrSeries> = async () => {
+  throw sonarrNotFound();
+};
+Object.defineProperty(SonarrAPI.prototype, 'getSeriesById', {
+  set() {},
+  get() {
+    return async (id: number) => getSeriesByIdImpl(id);
+  },
+  configurable: true,
+});
+
 function fakeTmdbShow(
   tmdbId: number,
   seasons: TmdbTvSeasonResult[] = [
@@ -206,7 +224,8 @@ async function seedShowRequest(
   tvdbId: number,
   mediaStatus: MediaStatus,
   seasonStatuses: MediaStatus[],
-  requestedSeasons: number[]
+  requestedSeasons: number[],
+  requestStatus = MediaRequestStatus.APPROVED
 ): Promise<MediaRequest> {
   const mediaRepository = getRepository(Media);
   const requestRepository = getRepository(MediaRequest);
@@ -240,7 +259,7 @@ async function seedShowRequest(
   return requestRepository.save(
     new MediaRequest({
       type: MediaType.TV,
-      status: MediaRequestStatus.APPROVED,
+      status: requestStatus,
       media,
       requestedBy,
       is4k: false,
@@ -248,7 +267,7 @@ async function seedShowRequest(
         (seasonNumber) =>
           new SeasonRequest({
             seasonNumber,
-            status: MediaRequestStatus.APPROVED,
+            status: requestStatus,
           })
       ),
     })
@@ -304,6 +323,9 @@ describe('Sonarr Scanner', () => {
   beforeEach(() => {
     getSeriesImpl = async () => [];
     getLibrarySeriesByTvdbIdImpl = async () => [];
+    getSeriesByIdImpl = async () => {
+      throw sonarrNotFound();
+    };
     getShowByTvdbIdImpl = async () => fakeTmdbShow(1);
     getTvShowImpl = async () => fakeTmdbShow(1);
   });
@@ -660,6 +682,119 @@ describe('Sonarr Scanner', () => {
       });
       assert.strictEqual(updated.status, MediaStatus.PROCESSING);
     });
+
+    describe('shows without a tvdbId linked to a Sonarr series', () => {
+      async function seedLinkedShow(
+        tmdbId: number,
+        seriesId: number,
+        serviceId = 0
+      ) {
+        await getRepository(Media).save(
+          new Media({
+            tmdbId,
+            mediaType: MediaType.TV,
+            status: MediaStatus.PROCESSING,
+            serviceId,
+            externalServiceId: seriesId,
+            seasons: [
+              new Season({
+                seasonNumber: 1,
+                status: MediaStatus.PROCESSING,
+                status4k: MediaStatus.UNKNOWN,
+              }),
+            ],
+          })
+        );
+      }
+
+      async function statusOf(tmdbId: number) {
+        const media = await getRepository(Media).findOneOrFail({
+          where: { tmdbId },
+        });
+
+        return [media.status, media.seasons[0].status];
+      }
+
+      it('resets a show whose series its server no longer returns', async () => {
+        await seedLinkedShow(1030, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1030), [
+          MediaStatus.UNKNOWN,
+          MediaStatus.UNKNOWN,
+        ]);
+      });
+
+      it('keeps a show processing when its series was added after the scan started', async () => {
+        await seedLinkedShow(1032, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+        getSeriesByIdImpl = async (id) => fakeSonarrSeries({ id });
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1032), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when it is linked to another series during the lookup', async () => {
+        await seedLinkedShow(1035, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+        getSeriesByIdImpl = async () => {
+          await getRepository(Media).update(
+            { tmdbId: 1035 },
+            { externalServiceId: 43 }
+          );
+          throw sonarrNotFound();
+        };
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1035), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when it is linked to a server the scan did not cover', async () => {
+        await seedLinkedShow(1033, 42, 5);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1033), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+
+      it('keeps a show processing when its server refuses the connection', async () => {
+        await seedLinkedShow(1034, 42);
+        configureSonarr([{ syncEnabled: true }]);
+        getSeriesImpl = async () => [fakeSonarrSeries({ id: 43, tvdbId: 999 })];
+        getSeriesByIdImpl = async () => {
+          const refused = new Error('connect ECONNREFUSED 127.0.0.1:4040');
+          throw new Error(
+            `[Sonarr] Failed to retrieve series by ID: ${refused.message}`,
+            { cause: refused }
+          );
+        };
+
+        await runWithMockTimers(() => sonarrScanner.run());
+
+        assert.deepStrictEqual(await statusOf(1034), [
+          MediaStatus.PROCESSING,
+          MediaStatus.PROCESSING,
+        ]);
+      });
+    });
   });
 
   describe('4k orphaned show cleanup', () => {
@@ -786,6 +921,124 @@ describe('Sonarr Scanner', () => {
 
       assert.strictEqual(updatedMedia.status, MediaStatus.UNKNOWN);
       assert.strictEqual(updatedRequest.status, MediaRequestStatus.DECLINED);
+    });
+
+    it('keeps a request that fails while the series is looked up', async () => {
+      const requestRepository = getRepository(MediaRequest);
+      const request = await seedShowRequest(
+        2014,
+        561,
+        MediaStatus.PROCESSING,
+        [MediaStatus.PROCESSING],
+        [1]
+      );
+
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 999 })];
+      getLibrarySeriesByTvdbIdImpl = async () => {
+        await requestRepository.update(request.id, {
+          status: MediaRequestStatus.FAILED,
+        });
+        return [];
+      };
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const updatedMedia = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 2014 },
+      });
+      const updatedRequest = await requestRepository.findOneOrFail({
+        where: { id: request.id },
+      });
+
+      assert.strictEqual(updatedMedia.status, MediaStatus.PROCESSING);
+      assert.strictEqual(updatedRequest.status, MediaRequestStatus.FAILED);
+    });
+
+    it('keeps a show with a failed request processing when it is not in Sonarr', async () => {
+      const request = await seedShowRequest(
+        2009,
+        556,
+        MediaStatus.PROCESSING,
+        [MediaStatus.PROCESSING],
+        [1],
+        MediaRequestStatus.FAILED
+      );
+
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 999 })];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const updatedMedia = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 2009 },
+      });
+      const updatedRequest = await getRepository(MediaRequest).findOneOrFail({
+        where: { id: request.id },
+      });
+
+      assert.strictEqual(updatedMedia.status, MediaStatus.PROCESSING);
+      assert.strictEqual(
+        updatedMedia.seasons[0].status,
+        MediaStatus.PROCESSING
+      );
+      assert.strictEqual(updatedRequest.status, MediaRequestStatus.FAILED);
+    });
+
+    it('frees a season the failed request does not cover when the show is not in Sonarr', async () => {
+      const requestRepository = getRepository(MediaRequest);
+      const approved = await seedShowRequest(
+        2010,
+        557,
+        MediaStatus.PROCESSING,
+        [MediaStatus.PROCESSING, MediaStatus.PROCESSING],
+        [2]
+      );
+      const failed = await requestRepository.save(
+        new MediaRequest({
+          type: MediaType.TV,
+          status: MediaRequestStatus.FAILED,
+          media: approved.media,
+          requestedBy: approved.requestedBy,
+          is4k: false,
+          seasons: [
+            new SeasonRequest({
+              seasonNumber: 1,
+              status: MediaRequestStatus.FAILED,
+            }),
+          ],
+        })
+      );
+
+      configureSonarr([{ syncEnabled: true }]);
+      getSeriesImpl = async () => [fakeSonarrSeries({ tvdbId: 999 })];
+
+      await runWithMockTimers(() => sonarrScanner.run());
+
+      const updatedMedia = await getRepository(Media).findOneOrFail({
+        where: { tmdbId: 2010 },
+      });
+
+      assert.strictEqual(updatedMedia.status, MediaStatus.PROCESSING);
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          updatedMedia.seasons.map((season) => [
+            season.seasonNumber,
+            season.status,
+          ])
+        ),
+        { 1: MediaStatus.PROCESSING, 2: MediaStatus.UNKNOWN }
+      );
+      assert.strictEqual(
+        (await requestRepository.findOneOrFail({ where: { id: failed.id } }))
+          .status,
+        MediaRequestStatus.FAILED
+      );
+      assert.strictEqual(
+        (await requestRepository.findOneOrFail({ where: { id: approved.id } }))
+          .status,
+        MediaRequestStatus.DECLINED
+      );
     });
 
     it('does not decline the request when the show still exists in Sonarr', async () => {

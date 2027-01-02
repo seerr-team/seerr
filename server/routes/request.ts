@@ -616,9 +616,22 @@ requestRoutes.put<{ requestId: string }>(
             const show = await tmdb.getTvShow({ tvId: request.media.tmdbId });
             tmdbMedia = show;
             if (addedSeasons.length > 0) {
+              const { seasons, tvdbNumbering } = await getProviderSeasons(show);
+
+              if (
+                request.tvdbNumbering != null &&
+                tvdbNumbering !== request.tvdbNumbering
+              ) {
+                return next({
+                  status: 400,
+                  message:
+                    'Season numbering has changed since the request was created.',
+                });
+              }
+
               addableSeasons = MediaRequest.filterSeasonsWithEpisodes(
                 addedSeasons,
-                await getProviderSeasons(show)
+                seasons
               );
             }
           }
