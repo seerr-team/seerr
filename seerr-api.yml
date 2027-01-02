@@ -1263,7 +1263,13 @@ components:
         status:
           type: number
           example: 0
-          description: Status of the request. 1 = PENDING APPROVAL, 2 = APPROVED, 3 = DECLINED
+          description: Status of the request. 1 = PENDING APPROVAL, 2 = APPROVED, 3 = DECLINED, 4 = FAILED, 5 = COMPLETED
+          readOnly: true
+        failureReason:
+          type: number
+          nullable: true
+          enum: [1, 2, 3, 4, 5, 6, null]
+          description: Set when the request fails. 1 = SERVICE_UNREACHABLE, 2 = DISPATCH_FAILED, 3 = TVDB_ID_UNRESOLVED, 4 = SEASON_NUMBERING_UNVERIFIED, 5 = SEASON_NUMBERING_MISMATCH, 6 = SERVER_NOT_FOUND
           readOnly: true
         media:
           $ref: '#/components/schemas/MediaInfo'
