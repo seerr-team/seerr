@@ -281,24 +281,18 @@ const UserList = () => {
 
   const isUserPermsEditable = (userId: number) =>
     userId !== 1 && userId !== currentUser?.id;
-  const isAllUsersSelected = () => {
-    return (
-      selectedUsers.length ===
-      data?.results.filter((user) => user.id !== currentUser?.id).length
-    );
-  };
+  const editableUsers =
+    data?.results.filter((user) => isUserPermsEditable(user.id)) ?? [];
+  const visibleSelectedUsers = selectedUsers.filter((id) =>
+    data?.results.some((u) => u.id === id)
+  );
+  const isAllUsersSelected = () =>
+    editableUsers.length > 0 &&
+    visibleSelectedUsers.length === editableUsers.length;
   const isUserSelected = (userId: number) => selectedUsers.includes(userId);
   const toggleAllUsers = () => {
-    if (
-      data &&
-      selectedUsers.length >= 0 &&
-      selectedUsers.length < data?.results.length - 1
-    ) {
-      setSelectedUsers(
-        data.results
-          .filter((user) => isUserPermsEditable(user.id))
-          .map((u) => u.id)
-      );
+    if (!isAllUsersSelected()) {
+      setSelectedUsers(editableUsers.map((u) => u.id));
     } else {
       setSelectedUsers([]);
     }
@@ -395,7 +389,7 @@ const UserList = () => {
             setDeleteModal({ isOpen: false, user: deleteModal.user })
           }
           title={intl.formatMessage(messages.deleteuser)}
-          subTitle={deleteModal.user?.username}
+          subTitle={deleteModal.user?.displayName}
         >
           {intl.formatMessage(messages.deleteconfirm)}
         </Modal>
@@ -607,7 +601,7 @@ const UserList = () => {
             setShowBulkEditModal(false);
             revalidate();
           }}
-          selectedUserIds={selectedUsers}
+          selectedUserIds={visibleSelectedUsers}
           users={data.results}
         />
       </Transition>
@@ -812,7 +806,7 @@ const UserList = () => {
                     buttonType="warning"
                     className="w-full"
                     onClick={() => setShowBulkEditModal(true)}
-                    disabled={selectedUsers.length === 0}
+                    disabled={visibleSelectedUsers.length === 0}
                   >
                     <PencilIcon />
                     <span>{intl.formatMessage(messages.bulkedit)}</span>
