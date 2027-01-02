@@ -28,6 +28,7 @@ import Season from '@app/components/TvDetails/Season';
 import useDeepLinks from '@app/hooks/useDeepLinks';
 import useLocale from '@app/hooks/useLocale';
 import useSettings from '@app/hooks/useSettings';
+import useStreamingRegion from '@app/hooks/useStreamingRegion';
 import useToasts from '@app/hooks/useToasts';
 import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
@@ -125,6 +126,7 @@ interface TvDetailsProps {
 
 const TvDetails = ({ tv }: TvDetailsProps) => {
   const settings = useSettings();
+  const streamingRegion = useStreamingRegion();
   const { user, hasPermission } = useUser();
   const router = useRouter();
   const intl = useIntl();
@@ -344,11 +346,6 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
 
   const is4kComplete = isSeasonSetComplete(true);
 
-  const streamingRegion = user?.settings?.streamingRegion
-    ? user.settings.streamingRegion
-    : settings.currentSettings.streamingRegion
-      ? settings.currentSettings.streamingRegion
-      : 'US';
   const streamingProviders =
     data?.watchProviders?.find(
       (provider) => provider.iso_3166_1 === streamingRegion

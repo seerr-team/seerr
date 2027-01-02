@@ -3,7 +3,7 @@ import { SmallLoadingSpinner } from '@app/components/Common/LoadingSpinner';
 import Tooltip from '@app/components/Common/Tooltip';
 import RegionSelector from '@app/components/RegionSelector';
 import { encodeURIExtraParams } from '@app/hooks/useDiscover';
-import useSettings from '@app/hooks/useSettings';
+import useStreamingRegion from '@app/hooks/useStreamingRegion';
 import defineMessages from '@app/utils/defineMessages';
 import { ArrowDownIcon, ArrowUpIcon } from '@heroicons/react/20/solid';
 import { CheckCircleIcon } from '@heroicons/react/24/solid';
@@ -383,15 +383,9 @@ export const WatchProviderSelector = ({
   activeProviders,
 }: WatchProviderSelectorProps) => {
   const intl = useIntl();
-  const { currentSettings } = useSettings();
+  const streamingRegion = useStreamingRegion();
   const [showMore, setShowMore] = useState(false);
-  const [watchRegion, setWatchRegion] = useState(
-    region
-      ? region
-      : currentSettings.discoverRegion
-        ? currentSettings.discoverRegion
-        : 'US'
-  );
+  const [watchRegion, setWatchRegion] = useState(region || streamingRegion);
   const [activeProvider, setActiveProvider] = useState<number[]>(
     activeProviders ?? []
   );
