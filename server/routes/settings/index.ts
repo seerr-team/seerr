@@ -29,6 +29,7 @@ import discoverSettingRoutes from '@server/routes/settings/discover';
 import { ApiError } from '@server/types/error';
 import { appDataPath } from '@server/utils/appDataVolume';
 import { getAppVersion } from '@server/utils/appVersion';
+import { resolveAvatar } from '@server/utils/avatar';
 import { dnsCache } from '@server/utils/dnsCache';
 import { getHostname } from '@server/utils/getHostname';
 import type { Cron } from 'croner';
@@ -577,7 +578,10 @@ settingsRoutes.get(
             ) &&
             (await plexApi.checkUserAccess(parseInt(plexUser.id)))
           ) {
-            unimportedPlexUsers.push(plexUser);
+            unimportedPlexUsers.push({
+              ...plexUser,
+              thumb: resolveAvatar(plexUser.thumb),
+            });
           }
         })
       );
