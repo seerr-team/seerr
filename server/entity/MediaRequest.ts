@@ -1,6 +1,10 @@
 import { getProviderSeasons } from '@server/api/metadata';
 import TheMovieDb from '@server/api/themoviedb';
-import type { TmdbTvSeasonResult } from '@server/api/themoviedb/interfaces';
+import type {
+  TmdbMovieDetails,
+  TmdbTvDetails,
+  TmdbTvSeasonResult,
+} from '@server/api/themoviedb/interfaces';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -8,6 +12,12 @@ import {
 } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import type { MediaRequestBody } from '@server/interfaces/api/requestInterfaces';
+import {
+  CONTENT_RESTRICTED_MESSAGE,
+  getUserContentRatingLimits,
+  isMovieRestricted,
+  isTvRestricted,
+} from '@server/lib/contentRating';
 import notificationManager, { Notification } from '@server/lib/notifications';
 import overrideRules from '@server/lib/overrideRules';
 import { Permission } from '@server/lib/permissions';
@@ -48,6 +58,7 @@ export class QuotaRestrictedError extends Error {}
 export class DuplicateMediaRequestError extends Error {}
 export class NoSeasonsAvailableError extends Error {}
 export class BlocklistedMediaError extends Error {}
+export class ContentRatingRestrictedError extends Error {}
 
 type MediaRequestOptions = {
   isAutoRequest?: boolean;
@@ -178,6 +189,18 @@ export class MediaRequest {
       requestBody.mediaType === MediaType.MOVIE
         ? await tmdb.getMovie({ movieId: requestBody.mediaId })
         : await tmdb.getTvShow({ tvId: requestBody.mediaId });
+
+    if (
+      requestBody.mediaType === MediaType.MOVIE
+        ? isMovieRestricted(requestUser, tmdbMedia as TmdbMovieDetails)
+        : isTvRestricted(requestUser, tmdbMedia as TmdbTvDetails) ||
+          (!options.isAutoRequest &&
+            !!requestBody.tvdbId &&
+            requestBody.tvdbId !== tmdbMedia.external_ids.tvdb_id &&
+            !!getUserContentRatingLimits(requestUser))
+    ) {
+      throw new ContentRatingRestrictedError(CONTENT_RESTRICTED_MESSAGE);
+    }
 
     let media = await mediaRepository.findOne({
       where: {
