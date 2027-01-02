@@ -2273,6 +2273,35 @@ describe('AvailabilitySync', () => {
       assert.strictEqual(updated.externalServiceSlug4k, null);
       assert.strictEqual(updated.ratingKey4k, null);
     });
+
+    it('should mark every missing movie as DELETED when they span more than one page', async () => {
+      configurePlex();
+      const settings = getSettings();
+      settings.sonarr = [];
+      settings.radarr = [];
+
+      const mediaRepository = getRepository(Media);
+
+      await mediaRepository.save(
+        Array.from({ length: 60 }, (_, i) => {
+          const media = new Media();
+          media.tmdbId = 900000 + i;
+          media.mediaType = MediaType.MOVIE;
+          media.status = MediaStatus.AVAILABLE;
+          media.ratingKey = `gone-movie-${i}-rk`;
+          return media;
+        })
+      );
+
+      await availabilitySync.run();
+
+      assert.strictEqual(
+        await mediaRepository.count({
+          where: { status: MediaStatus.AVAILABLE },
+        }),
+        0
+      );
+    });
   });
 
   describe('movie availability - scan-disabled servers', () => {
