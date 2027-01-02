@@ -217,10 +217,10 @@ Add the following Location block to your existing Server configuration.
 
 ```apache
 # Seerr
-		ProxyPreserveHost On
-		ProxyPass / http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
-		ProxyPassReverse http://localhost:5055 /
-		RequestHeader set Connection ""
+    ProxyPreserveHost On
+    ProxyPass / http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
+    ProxyPassReverse http://localhost:5055 /
+    RequestHeader set Connection ""
 ```
 
 </TabItem>
@@ -237,30 +237,52 @@ Add the following Location block to your existing Server configuration.
 
 ```apache
 # Seerr
-# We will use "/seerr" as subfolder
-# You can replace it with any that you like
-	<Location /seerr>
-		ProxyPreserveHost On
-		ProxyPass http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
-		ProxyPassReverse http://localhost:5055
-		RequestHeader set Connection ""
+# We will use "/seerr" as subfolder.
+# You CAN'T USE ANY SUBFOLDER equal to what is listed in "RewriteRule"
+# The RewriteRule lines apply to every request on this host. If other applications on this host use these root paths, move Seerr to a dedicated VirtualHost.
+# You can replace it with any that you like:
+Define APP_PATH seerr
+Define FQDN example.com
 
-		# Header update, to support subfolder
-		# Please Replace "FQDN" with your domain
-		Header edit location ^/login https://FQDN/seerr/login
-		Header edit location ^/setup https://FQDN/seerr/setup
+# You need enable it: a2enmod rewrite
+RewriteEngine On
+RewriteRule ^/movie/([0-9]+)/?$ /${APP_PATH}/movie/$1 [R=302,L]
+RewriteRule ^/tv/([0-9]+)/?$ /${APP_PATH}/tv/$1 [R=302,L]
+RewriteRule ^/person/([0-9]+)/?$ /${APP_PATH}/person/$1 [R=302,L]
+RewriteRule ^/discover/(.*)$ /${APP_PATH}/discover/$1 [R=302,L]
+RewriteRule ^/requests(/.*)?$ /${APP_PATH}/requests$1 [R=302,L]
+RewriteRule ^/requests$ /${APP_PATH}/requests [R=302,L]
+RewriteRule ^/profile(/.*)?$ /${APP_PATH}/profile$1 [R=302,L]
+RewriteRule ^/profile$ /${APP_PATH}/profile [R=302,L]
+RewriteRule ^/users(/.*)?$ /${APP_PATH}/users$1 [R=302,L]
+RewriteRule ^/users$ /${APP_PATH}/users [R=302,L]
+RewriteRule ^/issues(/.*)?$ /${APP_PATH}/issues$1 [R=302,L]
+RewriteRule ^/issues$ /${APP_PATH}/issues [R=302,L]
+RewriteRule ^/blocklist(/.*)?$ /${APP_PATH}/blocklist$1 [R=302,L]
+RewriteRule ^/blocklist$ /${APP_PATH}/blocklist [R=302,L]
 
-		AddOutputFilterByType INFLATE;SUBSTITUTE text/html application/javascript application/json
-		SubstituteMaxLineLength 2000K
-		# This is HTML and JS update
-		# Please update "/seerr" if needed
-		Substitute "s|href=\"|href=\"/seerr|inq"
-		Substitute "s|src=\"|src=\"/seerr|inq"
-		Substitute "s|/api/|/seerr/api/|inq"
-		Substitute "s|\"/_next/|\"/seerr/_next/|inq"
-		# This is JSON update
-		Substitute "s|\"/avatarproxy/|\"/seerr/avatarproxy/|inq"
-	</Location>
+<Location /${APP_PATH}>
+    ProxyPreserveHost On
+    ProxyPass http://localhost:5055 retry=0 connectiontimeout=5 timeout=30 keepalive=on
+    ProxyPassReverse http://localhost:5055
+    RequestHeader set Connection ""
+
+    # Header update, to support subfolder
+    Header edit location ^/login https://${FQDN}/${APP_PATH}/login
+    Header edit location ^/setup https://${FQDN}/${APP_PATH}/setup
+
+    AddOutputFilterByType INFLATE;SUBSTITUTE text/html application/javascript application/json
+    SubstituteMaxLineLength 2000K
+
+    # HTML and JS update
+    Substitute "s|href=\"(?!#)(?!https?://)|href=\"/${APP_PATH}|iq"
+    Substitute "s|src=\"(?!https?://)|src=\"/${APP_PATH}|iq"
+    Substitute "s|/api/|/${APP_PATH}/api/|inq"
+    Substitute "s|\"/_next/|\"/${APP_PATH}/_next/|inq"
+
+    # JSON update
+    Substitute "s|\"/avatarproxy/|\"/${APP_PATH}/avatarproxy/|inq"
+</Location>
 ```
 
 </TabItem>
