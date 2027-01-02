@@ -23,7 +23,7 @@ import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
 import availabilitySync from '@server/lib/availabilitySync';
-import { plexFullScanner } from '@server/lib/scanners/plex';
+import { plexFullScanner, plexRecentScanner } from '@server/lib/scanners/plex';
 import type {
   Library,
   RadarrSettings,
@@ -133,6 +133,14 @@ Object.defineProperty(TheMovieDb.prototype, 'getTvShowForScan', {
   get() {
     return async (args: { tvId: number; language?: string }) =>
       getTvShowImpl(args);
+  },
+  set() {},
+  configurable: true,
+});
+
+Object.defineProperty(TheMovieDb.prototype, 'getMovie', {
+  get() {
+    return async () => ({ title: 'Test Movie', overview: '' });
   },
   set() {},
   configurable: true,
@@ -854,6 +862,62 @@ describe('Plex Scanner', () => {
 
       assert.strictEqual(updated.status, MediaStatus.AVAILABLE);
       assert.strictEqual(updated.status4k, MediaStatus.UNKNOWN);
+    });
+
+    it('completes a 4K request when the 4K version is added to an item already in Plex', async (t) => {
+      t.mock.method(getSettings(), 'save', async () => undefined);
+      getSettings().radarr = [];
+
+      const media = await getRepository(Media).save(
+        new Media({
+          tmdbId: 6202,
+          mediaType: MediaType.MOVIE,
+          status: MediaStatus.AVAILABLE,
+          status4k: MediaStatus.PROCESSING,
+          ratingKey: 'plex-movie-versions-key',
+        })
+      );
+      const request = await getRepository(MediaRequest).save(
+        new MediaRequest({
+          type: MediaType.MOVIE,
+          status: MediaRequestStatus.APPROVED,
+          media,
+          requestedBy: await getRepository(User).findOneOrFail({
+            where: { id: 1 },
+          }),
+          is4k: true,
+        })
+      );
+      getSettings().radarr = [{ is4k: true } as RadarrSettings];
+
+      const item = fakePlexMovieItem('plex-movie-versions-key', 6202, [
+        '1080',
+        '4k',
+      ]);
+      t.mock.method(
+        PlexAPI.prototype as unknown as {
+          get: (endpoint: string) => Promise<unknown>;
+        },
+        'get',
+        async (endpoint: string) => ({
+          MediaContainer:
+            endpoint === `/library/metadata/${item.ratingKey}`
+              ? { Metadata: [item] }
+              : {},
+        })
+      );
+
+      await runWithMockTimers(() => plexRecentScanner.run());
+
+      const updated = await getRepository(Media).findOneOrFail({
+        where: { id: media.id },
+      });
+      const updatedRequest = await getRepository(MediaRequest).findOneOrFail({
+        where: { id: request.id },
+      });
+
+      assert.strictEqual(updated.status4k, MediaStatus.AVAILABLE);
+      assert.strictEqual(updatedRequest.status, MediaRequestStatus.COMPLETED);
     });
   });
 });

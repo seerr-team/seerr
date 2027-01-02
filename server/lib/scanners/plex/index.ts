@@ -9,7 +9,9 @@ import type {
   TmdbTvDetails,
   TmdbTvScanDetails,
 } from '@server/api/themoviedb/interfaces';
+import { MediaRequestStatus } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
+import Media from '@server/entity/Media';
 import { User } from '@server/entity/User';
 import type {
   MediaIds,
@@ -20,7 +22,7 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
-import { uniqWith } from 'lodash';
+import { chunk, uniq, uniqWith } from 'lodash';
 
 const imdbRegex = new RegExp(/imdb:\/\/(tt[0-9]+)/);
 const tmdbRegex = new RegExp(/tmdb:\/\/([0-9]+)/);
@@ -109,6 +111,11 @@ class PlexScanner
             library.type
           );
 
+          // A superseded run must not replace the items the current run is looping over.
+          if (this.sessionId !== sessionId) {
+            throw new Error('New session was started. Old session aborted.');
+          }
+
           // Bundle items up by rating keys
           this.items = uniqWith(libraryItems, (mediaA, mediaB) => {
             if (mediaA.grandparentRatingKey && mediaB.grandparentRatingKey) {
@@ -139,6 +146,42 @@ class PlexScanner
 
           settings.plex.libraries = newLibraries;
           await settings.save();
+        }
+
+        // A version added to an existing Plex item moves neither addedAt nor updatedAt.
+        const mediaToRecheck = await getRepository(Media)
+          .createQueryBuilder('media')
+          .innerJoin('media.requests', 'request')
+          .where('request.status IN (:...statuses)', {
+            statuses: [
+              MediaRequestStatus.PENDING,
+              MediaRequestStatus.APPROVED,
+              MediaRequestStatus.FAILED,
+            ],
+          })
+          .andWhere(
+            '((request.is4k = true AND media.ratingKey IS NOT NULL) OR (request.is4k = false AND media.ratingKey4k IS NOT NULL))'
+          )
+          .getMany();
+        const ratingKeys = uniq(
+          mediaToRecheck.flatMap((media) => media.getPlexRatingKeys())
+        );
+
+        const disabledLibraries = settings.plex.libraries
+          .filter((library) => !library.enabled)
+          .map((library) => library.id);
+
+        for (const keys of chunk(ratingKeys, this.protectedBundleSize)) {
+          const items = await this.plexClient.getItems(keys);
+
+          if (this.sessionId !== sessionId) {
+            throw new Error('New session was started. Old session aborted.');
+          }
+
+          this.items = items.filter(
+            (item) => !disabledLibraries.includes(String(item.librarySectionID))
+          );
+          await this.loop(this.processItem.bind(this), { sessionId });
         }
       } else {
         for (const library of this.libraries) {

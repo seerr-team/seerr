@@ -16,6 +16,7 @@ export interface PlexLibraryItem {
   ratingKey: string;
   parentRatingKey?: string;
   grandparentRatingKey?: string;
+  librarySectionID?: number;
   title: string;
   guid: string;
   parentGuid?: string;
@@ -210,6 +211,22 @@ class PlexAPI extends ExternalAPI {
     );
 
     return response.MediaContainer.Metadata[0];
+  }
+
+  public async getItems(ratingKeys: string[]): Promise<PlexLibraryItem[]> {
+    try {
+      const response = await this.get<PlexLibraryResponse>(
+        `/library/metadata/${ratingKeys.join(',')}`
+      );
+
+      return response.MediaContainer.Metadata ?? [];
+    } catch (e) {
+      // Plex skips missing keys and only 404s when none of them exist.
+      if (e.response?.status === 404) {
+        return [];
+      }
+      throw e;
+    }
   }
 
   public async getChildrenMetadata(key: string): Promise<PlexMetadata[]> {
